@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>流量喵 Windows — 看清流量与磁盘读写</title>
+<meta name="description" content="原生 Windows 托盘工具：查看进程网络流量、磁盘读写、写入提醒和 NVMe 状态。后台持续记录，本地保存，免费开源。">
+<link rel="icon" href="../assets/cat.svg">
+<link rel="alternate" hreflang="en" href="../">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="wrap"><a class="brand" href="#"><img src="../assets/cat.svg" width="32" height="32" alt="">流量喵 <small>Windows</small></a><nav><a href="https://github.com/tab16360/flowcat-windows">GitHub ↗</a><a href="https://tab16360.github.io/flowcat/zh/">macOS 版 ↗</a><a class="lang" href="../" hreflang="en">English</a></nav></header>
+<main>
+<section class="wrap hero"><div><p class="eyebrow">原生 Windows 工具 · v0.3.0</p><h1>谁在用流量，<br>谁在写磁盘。</h1><p class="lead">点开托盘，从总量看到进程。<br>界面退出后，后台继续记。</p><a class="button" href="https://github.com/tab16360/flowcat-windows/releases/latest/download/FlowCat-Windows-x64-Setup.exe">下载 Windows 版 ↓</a><p class="fine">Windows 10 22H2 / Windows 11 · x64 · 免费开源（Apache 2.0）</p></div>
+<figure><img src="../assets/screens/panel-network-zh.png" width="520" height="800" alt="网络标签：今日总量、按小时流量柱状图与应用排行，示例数据"><figcaption>网络标签，示例数据。</figcaption></figure></section>
+<section class="wrap section"><p class="eyebrow">三个标签</p><h2>网络、磁盘读写、磁盘健康。</h2>
+<div class="features">
+<article><span>01</span><h3>流量花在哪？</h3><p>按应用查看下载和上传，代理单独列出。按真实 Wi-Fi 名称筛选，查看按小时或按天的柱状图，也可以在总量中扣除局域网（估算）。</p></article>
+<article><span>02</span><h3>谁在持续写盘？</h3><p>今日、7 天、30 天、累计，或逐日翻看。按写入、读取或总量排序；点击一行查看路径，悬停出现“⋯”操作，可导出 CSV。</p></article>
+<article><span>03</span><h3>磁盘自身怎么说？</h3><p>查看 NVMe 温度、主机读写、耐久度已用和介质错误。缺失指标显示“未提供”，不补成 0。</p></article>
+</div>
+<div class="shots"><figure><img src="../assets/screens/panel-disk-zh.png" width="520" height="800" alt="磁盘读写标签：按小时写入柱状图与进程排行"><figcaption>磁盘读写</figcaption></figure><figure><img src="../assets/screens/panel-health-zh.png" width="520" height="800" alt="磁盘健康标签：NVMe 指标"><figcaption>磁盘健康</figcaption></figure><figure><img src="../assets/screens/panel-settings-zh.png" width="520" height="800" alt="设置：开机自启、网络、局域网、写入提醒、更新与语言"><figcaption>设置</figcaption></figure></div></section>
+<section class="wrap section"><p class="eyebrow">写入提醒</p><h2>应用一直写盘，及时知道。</h2><p class="lead">持续高写入、小时预算、每日预算，可按应用设置独立阈值。每个应用只有“正常 / 暂停 1 小时 / 不再提醒”三种状态。</p>
+<p class="fine">规则在采集服务中运行，关闭面板也会继续检查。新提醒以 Windows 通知显示，并保留在提醒窗口中。流量喵不判断任务是否正常，也不会结束进程。</p>
+<figure class="wide"><img src="../assets/screens/alerts-zh.png" width="880" height="620" alt="磁盘写入提醒窗口：默认规则、单应用设置、每分钟写入曲线与最近提醒"></figure></section>
+<section class="wrap section install"><p class="eyebrow">装好，待在托盘</p><h2>一次安装，后台持续记录。</h2><p class="lead">运行安装器并允许管理员授权。<br>之后正常打开面板，日常使用无需提权。</p><p>设置中可以控制开机自启动、Wi-Fi 识别、总量是否包含局域网、写入提醒、更新检查和语言（跟随系统 / English / 简体中文）。右键“完全退出”会保存并停止采集，再次打开恢复服务。升级和卸载都保留历史。</p><a class="button" href="https://github.com/tab16360/flowcat-windows/releases/latest/download/FlowCat-Windows-x64-Setup.exe">下载安装器 ↓</a><p class="fine">0.3.0 与 macOS 1.7 对齐：中英文界面、三个标签、按小时／按天趋势、写入提醒、扣除局域网的估算总量，开源许可改为 Apache 2.0。当前仍为早期版本，暂未进行商业证书代码签名。</p></section>
+<section class="wrap section notes"><h2>统计边界，也说清楚。</h2><p>只记录采集服务运行期间观察到的数据。应用与代理不能相加；总量默认包含局域网，关闭后显示的是估算值，与小时趋势一样从 0.3.0 起累计。磁盘统计使用物理 I/O 事件，缓存和系统延迟写入会影响进程归属，不等于 SSD 闪存实际写入。</p><p>耐久度已用不是剩余寿命预测，可读取的指标取决于硬件与驱动。数据仅保存在本机，无需账号；仅更新检查和下载安装包会访问 GitHub。</p></section>
+</main>
+<footer class="wrap"><span>流量喵 Windows · Apache 2.0</span><a href="https://github.com/tab16360/flowcat-windows/issues">反馈问题 ↗</a><a href="https://x.com/ai_funs" target="_blank" rel="noopener noreferrer">关注作者 X · @ai_funs ↗</a></footer>
+</body>
+</html>
