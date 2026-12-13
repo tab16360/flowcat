@@ -27,6 +27,7 @@ func command(_ path: String, _ arguments: [String]) -> CommandResult {
         error: String(decoding: stderr, as: UTF8.self), success: process.terminationStatus == 0)
 }
 final class TrafficMonitor: ObservableObject {
+    static let saveInterval: TimeInterval = 300
     let disk: DiskMonitor
     @Published var diskTab = false
     @Published var searchFocusRequest = 0
@@ -67,29 +68,51 @@ final class TrafficMonitor: ObservableObject {
     private var oldNetwork: NetworkContext?
     private var appPaths: [String: String] = [:]
     private var iconOrder: [String] = []
+    private var missingIcons: Set<String> = []
     private let detector = NetworkDetector()
     private let queue = DispatchQueue(label: "local.trafficledger.sampling", qos: .utility)
     let file: URL
+    var archiveFile: URL { Ledger.archiveURL(for: file) }
     private var brokenStore: URL?
     private var storeWritable = true
     private var dirty = false
+    private var archivedDays: Set<String> = []
+    private var archivedPaths: [String: String] = [:]
+    private var dirtyDays: Set<String> = []
     init(file: URL? = nil) {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("流量账本", isDirectory: true) // Keep the existing history directory across the rename.
         self.file = file ?? directory.appendingPathComponent("ledger.json")
         self.disk = DiskMonitor(file: self.file.deletingLastPathComponent().appendingPathComponent("disk-ledger.json"))
-        if FileManager.default.fileExists(atPath: self.file.path) {
-            do { self.ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: self.file)) }
+        let archiveURL = Ledger.archiveURL(for: self.file)
+        var loadedArchive: Ledger?
+        var loadedActive: Ledger?
+        var broken: URL?
+        var writable = true
+        if FileManager.default.fileExists(atPath: archiveURL.path) {
+            do { loadedArchive = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: archiveURL)) }
             catch {
-                self.ledger = Ledger()
-                brokenStore = self.file.deletingLastPathComponent().appendingPathComponent("ledger-unreadable-\(Int(Date().timeIntervalSince1970)).json")
-                if let backup = brokenStore {
-                    do { try FileManager.default.moveItem(at: self.file, to: backup) }
-                    catch { storeWritable = false }
-                }
-                status = tr("History could not be read; the original file was kept", "历史文件无法读取，原件未删除"); statusIsError = true
+                let backup = archiveURL.deletingLastPathComponent().appendingPathComponent("ledger-archive-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+                broken = backup
+                do { try FileManager.default.moveItem(at: archiveURL, to: backup) } catch { writable = false }
             }
-        } else { self.ledger = Ledger() }
+        }
+        if FileManager.default.fileExists(atPath: self.file.path) {
+            do { loadedActive = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: self.file)) }
+            catch {
+                let backup = self.file.deletingLastPathComponent().appendingPathComponent("ledger-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+                broken = backup
+                do { try FileManager.default.moveItem(at: self.file, to: backup) } catch { writable = false }
+            }
+        }
+        self.brokenStore = broken
+        self.storeWritable = writable
+        self.archivedDays = loadedArchive?.allDayKeys ?? []
+        self.archivedPaths = loadedArchive?.processPaths ?? [:]
+        self.ledger = Ledger.merged(archive: loadedArchive, active: loadedActive)
+        if broken != nil {
+            status = tr("History could not be read; the original file was kept", "历史文件无法读取，原件未删除"); statusIsError = true
+        }
     }
     var selected: DayRecord {
         ledger.sum(keys: DateKeys.keys(period: period, now: Date(), available: Array(ledger.days.keys)),
@@ -116,12 +139,20 @@ final class TrafficMonitor: ObservableObject {
         return nil
     }
     func reveal(_ name: String) { if let url = path(for: name) { ProcessLocation.reveal(url.path) } }
-    func clearIcons() { icons.removeAll(); iconOrder.removeAll() }
+    func clearIcons() { icons.removeAll(); iconOrder.removeAll(); missingIcons.removeAll() }
     func loadDiskIcon(_ name: String, path: String) {
-        if path.hasSuffix(".app") { appPaths[name] = path; loadIcon(name) }
+        if path.hasSuffix(".app") {
+            if appPaths[name] != path { appPaths[name] = path; missingIcons.remove(name) }
+            loadIcon(name)
+        }
     }
     func loadIcon(_ name: String) {
-        guard icons[name] == nil, let path = path(for: name)?.path else { return }
+        guard icons[name] == nil, !missingIcons.contains(name) else { return }
+        guard let path = path(for: name)?.path, path.hasSuffix(".app") else {
+            if missingIcons.count >= 512 { missingIcons.removeAll() }
+            missingIcons.insert(name)
+            return
+        }
         let thumbnail: NSImage? = autoreleasepool {
             guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -136,7 +167,7 @@ final class TrafficMonitor: ObservableObject {
             return NSImage(cgImage: image, size: NSSize(width: 32, height: 32))
         }
         guard let thumbnail else { return }
-        if iconOrder.count >= 64 { icons.removeValue(forKey: iconOrder.removeFirst()) }
+        if iconOrder.count >= 128 { icons.removeValue(forKey: iconOrder.removeFirst()) }
         iconOrder.append(name)
         icons[name] = thumbnail
     }
@@ -144,11 +175,19 @@ final class TrafficMonitor: ObservableObject {
         detector.onAuthorizationChange = { [weak self] in self?.oldTime = nil; self?.sample() }
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.sample() }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.oldTime = nil; self?.disk.reset(); self?.sample()
+        }
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.save()
+        }
+        center.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.save()
         }
     }
     func togglePause() {
+        if !paused { save() }
         paused.toggle(); oldTime = nil; disk.setPaused(paused)
         download = 0; upload = 0
         status = paused ? tr("Paused", "已暂停统计") : tr("Resuming…", "正在恢复采集…"); statusIsError = false
@@ -199,12 +238,12 @@ final class TrafficMonitor: ObservableObject {
         }
         let connections = ConnectionTraffic.parse(proc.text, localSubnets: LocalSubnet.parse(addresses))
         let mapping = processNames(names)
-        var recordedPaths = ledger.processPaths
         for (_, item) in mapping where item.1.hasPrefix("/") {
-            appPaths[item.0] = item.1
-            recordedPaths[item.0] = item.1
+            if appPaths[item.0] != item.1 {
+                appPaths[item.0] = item.1
+                missingIcons.remove(item.0)
+            }
         }
-        if recordedPaths != ledger.processPaths { ledger.processPaths = recordedPaths; dirty = true }
         if let previous = oldTime {
             let interval = now.timeIntervalSince(previous)
             // Do not attribute sleep, pause or missed samples as observed history.
@@ -226,16 +265,20 @@ final class TrafficMonitor: ObservableObject {
                     let delta = value.bytes.difference(from: old.bytes)
                     guard delta.total > 0 else { continue }
                     var sum = deltas[name] ?? Bytes(); sum.add(delta); deltas[name] = sum
+                    if let path = item?.1, path.hasPrefix("/"), ledger.processPaths[name] != path {
+                        ledger.processPaths[name] = path
+                    }
                 }
                 let bucket = activeInterfaces.count > 1
                     ? NetworkContext(key: "__all__", name: "全部网络", identified: false) : network
                 let breakdown = ConnectionTraffic.delta(current: connections, previous: oldConnections,
                     seconds: interval, names: mapping.mapValues { $0.0 })
-                ledger.add(day: DateKeys.day(now), physical: physical, processes: deltas, seconds: interval, network: bucket, breakdown: breakdown, hour: DateKeys.hour(now))
-                dirty = true
+                let dayKey = DateKeys.day(now)
+                ledger.add(day: dayKey, physical: physical, processes: deltas, seconds: interval, network: bucket, breakdown: breakdown, hour: DateKeys.hour(now))
+                dirty = true; dirtyDays.insert(dayKey)
                 download = Double(physical.received) / interval
                 upload = Double(physical.sent) / interval
-                if now.timeIntervalSince(lastSaved) >= 60 { save(); lastSaved = now }
+                if now.timeIntervalSince(lastSaved) >= Self.saveInterval { save(now: now) }
             } else { download = 0; upload = 0 }
         }
         oldConnections = connections
@@ -243,15 +286,27 @@ final class TrafficMonitor: ObservableObject {
         status = brokenStore == nil ? tr("Recording · updates every 10 s", "采集中 · 每 10 秒更新") : tr("Recording · the unreadable old history was kept", "采集中 · 旧历史损坏文件已保留"); statusIsError = false
         onUpdate?()
     }
-    func save() {
-        disk.save()
+    func save(now: Date = Date()) {
+        disk.save(now: now)
         guard storeWritable else { status = tr("Old history is unreadable and could not be backed up; writing stopped to keep the original", "旧历史无法读取且备份失败，已停止写入以保留原件"); statusIsError = true; return }
         guard dirty else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(ledger).write(to: file, options: .atomic)
-            dirty = false
+            let cutoff = DateKeys.day(now)
+            let pastKeys = ledger.allDayKeys.filter { $0 < cutoff }
+            if pastKeys != archivedDays || !dirtyDays.isDisjoint(with: pastKeys) {
+                let archive = ledger.archiveSlice(before: cutoff)
+                if !pastKeys.isEmpty || FileManager.default.fileExists(atPath: archiveFile.path) {
+                    try encoder.encode(archive).write(to: archiveFile, options: .atomic)
+                    archivedPaths = archive.processPaths
+                }
+                archivedDays = pastKeys
+                dirtyDays.subtract(pastKeys)
+            }
+            let hot = ledger.hotSlice(from: cutoff, archivedPaths: archivedPaths)
+            try encoder.encode(hot).write(to: file, options: .atomic)
+            dirty = false; dirtyDays.removeAll(); lastSaved = now
         } catch { status = tr("Could not save history: ", "统计保存失败：") + error.localizedDescription; statusIsError = true }
     }
     func export() {

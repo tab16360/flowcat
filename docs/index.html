@@ -107,7 +107,7 @@
     <div class="wrap split">
       <div class="reveal">
         <h2>History you can actually read.</h2>
-        <p class="lead">FlowCat samples every 10 seconds and saves every minute, so you can look back instead of guessing.</p>
+        <p class="lead">FlowCat samples every 10 seconds and saves every 5 minutes (plus on sleep and quit), so you can look back instead of guessing.</p>
         <ul class="checks">
           <li><strong>Trends that mean something.</strong> Hourly and daily charts; gray bars mark time FlowCat was not recording, never fake zeros.</li>
           <li><strong>Step through days.</strong> Arrows and a calendar jump to any day since you started.</li>
@@ -147,7 +147,7 @@
     <div class="wrap faq reveal">
       <h2>Questions</h2>
       <details><summary>Does FlowCat upload anything?</summary><p>No. History is stored in ledger.json and disk-ledger.json on your Mac. There is no account and no telemetry, and FlowCat never records the contents of your traffic. Checking for updates only happens when you ask and contacts GitHub.</p></details>
-      <details><summary>Will it slow down my Mac?</summary><p>It samples every 10 seconds, saves once a minute and loads the panel only when you open it. SMART data is read on demand and then about every 10 minutes.</p></details>
+      <details><summary>Will it slow down my Mac?</summary><p>It samples every 10 seconds, writes only today's active data every 5 minutes (past days stay archived) and loads the panel only when you open it. SMART data is read on demand and then about every 10 minutes.</p></details>
       <details><summary>Are the disk numbers the same as SSD wear?</summary><p>Not exactly. Process writes come from macOS counters and are not the physical NAND writes inside the SSD. Use them to find which apps write the most, and the health tab for what the drive itself reports.</p></details>
       <details><summary>Can I use it for exact data billing?</summary><p>No. Totals come from the physical network interfaces and include LAN and protocol overhead. Short-lived processes and network switches can be missed, so treat it as a guide, not a carrier bill.</p></details>
       <details><summary>Will updating lose my history?</summary><p>No. Choose Check for Updates, then Install and Relaunch. FlowCat downloads and verifies the package, replaces itself and keeps your history and settings. If anything fails, the previous version is restored.</p></details>

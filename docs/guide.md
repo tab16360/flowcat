@@ -69,7 +69,7 @@ This is an estimate: short connections, protocol overhead and traffic inside a V
 - **Apps and proxies:** apps are shown by default; recognized proxy cores and VPNs have their own list. The split is display-only; history, filters, raw counters and CSV are unchanged. Unrecognized relays may still appear as apps, and the two lists must not be added together.
 - **Per-process data** comes from `nettop`. When a path is available, an app's helper processes are merged into the app.
 - Process data may include loopback, proxy and VPN relays, so **ranking rows don't add up to a billable total**.
-- FlowCat samples every 10 seconds, saves every minute and saves again on quit. A crash can lose up to the last minute.
+- FlowCat samples every 10 seconds, saves every 5 minutes and saves again on pause, sleep and quit. A crash can lose up to the last 5 minutes.
 - **Only time FlowCat is running and not paused is recorded.** Earlier, quit and sleep periods can't be recovered.
 - The first 10 seconds build a baseline. Short-lived processes and counter resets can be missed; this is sampling, not a billing audit.
 - Day boundaries are accurate to about one sample and follow the Mac's time zone. "Recorded" shows real sampling coverage.
@@ -79,7 +79,7 @@ Proxy history cannot be split back into the original apps because only per-proce
 
 ## Disk activity and health
 
-Choose **Disk Activity** or **Disk Health** at the top. Disk activity covers today, 7 days, 30 days, all time and any single day; the arrows next to the calendar step one day at a time, and the selected day appears in the period control. Processes are sorted by writes by default; you can search, change the sort, click a row for its path and export the current period as CSV. Disk history is stored separately in `disk-ledger.json`.
+Choose **Disk Activity** or **Disk Health** at the top. Disk activity covers today, 7 days, 30 days, all time and any single day; the arrows next to the calendar step one day at a time, and the selected day appears in the period control. Processes are sorted by writes by default; you can search, change the sort, click a row for its path and export the current period as CSV. Disk history is stored separately in `disk-ledger.json` (with completed past days archived in `disk-ledger-archive.json`).
 
 Process counters cover all disks with app helpers merged. Only observed deltas are counted; the first run builds a baseline and sleep, pauses and missed samples are never filled with zeros. Some system and short-lived processes can't be fully covered.
 

@@ -135,11 +135,15 @@ final class DiskMonitor: ObservableObject {
     @Published var showMenuBarDiskSpeed = UserDefaults.standard.bool(forKey: "showMenuBarDiskSpeed") {
         didSet { UserDefaults.standard.set(showMenuBarDiskSpeed, forKey: "showMenuBarDiskSpeed"); onUpdate?() }
     }
+    static let saveInterval: TimeInterval = 300
     var isPreview = false
     var onUpdate: (() -> Void)?
     let file: URL
+    var archiveFile: URL { DiskLedger.archiveURL(for: file) }
     let alerts: DiskAlertController
     private var dirty = false
+    private var archivedDays: Set<String> = []
+    private var dirtyDays: Set<String> = []
     private let queue = DispatchQueue(label: "local.flowcat.disk-sampling", qos: .utility)
     private let healthQueue = DispatchQueue(label: "local.flowcat.disk-health", qos: .utility)
     private var accumulator = DiskAccumulator()
@@ -150,11 +154,22 @@ final class DiskMonitor: ObservableObject {
     init(file: URL) {
         self.file = file
         self.alerts = DiskAlertController(file: file.deletingLastPathComponent().appendingPathComponent("disk-alerts.json"))
-        if FileManager.default.fileExists(atPath: file.path) {
+        let archiveURL = DiskLedger.archiveURL(for: file)
+        let hasMain = FileManager.default.fileExists(atPath: file.path)
+        let hasArchive = FileManager.default.fileExists(atPath: archiveURL.path)
+        if hasMain || hasArchive {
             do {
-                let value = try JSONDecoder().decode(DiskLedger.self, from: Data(contentsOf: file))
-                guard value.version == 1 else { throw DiskHardware.Failure(message: tr("Unsupported disk history version", "磁盘历史版本不受支持")) }
-                ledger = value
+                func decode(_ url: URL) throws -> DiskLedger {
+                    let value = try JSONDecoder().decode(DiskLedger.self, from: Data(contentsOf: url))
+                    guard (1...DiskLedger.currentVersion).contains(value.version) else {
+                        throw DiskHardware.Failure(message: tr("Unsupported disk history version", "磁盘历史版本不受支持"))
+                    }
+                    return value
+                }
+                let archived = hasArchive ? try decode(archiveURL) : nil
+                let active = hasMain ? try decode(file) : nil
+                archivedDays = archived.map { Set($0.days.keys) } ?? []
+                ledger = DiskLedger.merged(archive: archived, active: active)
             } catch {
                 ledger = DiskLedger(); writable = false
                 storageError = tr("Disk history could not be read. The original file was kept and writing has stopped.", "磁盘历史无法读取，已保留原文件并停止写入。")
@@ -180,6 +195,7 @@ final class DiskMonitor: ObservableObject {
                 self.previousTime = snapshot.valid ? snapshot.date : nil
                 if let old, change != nil {
                     self.dirty = true
+                    self.dirtyDays.formUnion(self.accumulator.lastTouchedDays)
                     self.alerts.ingest(from: old, to: snapshot.date, processes: self.accumulator.lastChanges,
                                       daily: self.ledger.days[DateKeys.day(snapshot.date)]?.processes ?? [:])
                 } else { self.alerts.resetContinuity() }
@@ -191,7 +207,7 @@ final class DiskMonitor: ObservableObject {
                 self.denied = snapshot.denied; self.sampledProcesses = snapshot.counters.count
                 self.samplingError = snapshot.valid ? "" : tr("Disk activity is temporarily unavailable. Try again.", "暂时无法采集磁盘读写，请重试。")
                 if snapshot.valid { self.lastSample = snapshot.date }
-                if snapshot.date.timeIntervalSince(self.lastSaved) >= 60 { self.save() }
+                if snapshot.date.timeIntervalSince(self.lastSaved) >= Self.saveInterval { self.save(now: snapshot.date) }
                 self.onUpdate?()
             }
         }
@@ -213,12 +229,28 @@ final class DiskMonitor: ObservableObject {
             }
         }
     }
-    func save() {
+    // Completed past days live in disk-ledger-archive.json and only rewrite on day rollover;
+    // periodic saves rewrite only today's active file so daily writes stay O(1).
+    func save(now: Date = Date()) {
         guard writable, dirty else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(ledger).write(to: file, options: .atomic); storageError = ""; dirty = false; lastSaved = Date()
+            let cutoff = DateKeys.day(now)
+            let pastKeys = Set(ledger.days.keys.filter { $0 < cutoff })
+            if pastKeys != archivedDays || !dirtyDays.isDisjoint(with: pastKeys) {
+                var archive = DiskLedger(version: DiskLedger.currentVersion, firstStarted: ledger.firstStarted)
+                for key in pastKeys { archive.days[key] = ledger.days[key] }
+                if !pastKeys.isEmpty || FileManager.default.fileExists(atPath: archiveFile.path) {
+                    try encoder.encode(archive).write(to: archiveFile, options: .atomic)
+                }
+                archivedDays = pastKeys
+                dirtyDays.subtract(pastKeys)
+            }
+            var hot = DiskLedger(version: DiskLedger.currentVersion, firstStarted: ledger.firstStarted)
+            for (key, value) in ledger.days where key >= cutoff { hot.days[key] = value }
+            try encoder.encode(hot).write(to: file, options: .atomic)
+            storageError = ""; dirty = false; dirtyDays.removeAll(); lastSaved = now
         } catch { storageError = tr("Could not save disk history: ", "磁盘统计保存失败：") + error.localizedDescription }
     }
     func export() {

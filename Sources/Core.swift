@@ -84,6 +84,55 @@ struct Ledger: Codable {
     var days: [String: DayRecord] = [:]
     var networks: [String: NetworkHistory] = [:]
     init(firstStarted: Date = Date()) { self.firstStarted = firstStarted }
+    static func archiveURL(for file: URL) -> URL {
+        let directory = file.deletingLastPathComponent()
+        let stem = file.deletingPathExtension().lastPathComponent
+        let ext = file.pathExtension
+        return directory.appendingPathComponent(ext.isEmpty ? "\(stem)-archive" : "\(stem)-archive.\(ext)")
+    }
+    var allDayKeys: Set<String> {
+        var keys = Set(days.keys)
+        for history in networks.values { keys.formUnion(history.days.keys) }
+        return keys
+    }
+    static func merged(archive: Ledger?, active: Ledger?) -> Ledger {
+        guard archive != nil || active != nil else { return Ledger() }
+        var combined = Ledger(firstStarted: [archive?.firstStarted, active?.firstStarted].compactMap { $0 }.min() ?? Date())
+        combined.days = archive?.days ?? [:]
+        for (day, record) in active?.days ?? [:] { combined.days[day] = record }
+        combined.networks = archive?.networks ?? [:]
+        for (key, history) in active?.networks ?? [:] {
+            var target = combined.networks[key] ?? NetworkHistory(name: history.name)
+            target.name = history.name
+            for (day, record) in history.days { target.days[day] = record }
+            combined.networks[key] = target
+        }
+        combined.processPaths = archive?.processPaths ?? [:]
+        for (name, path) in active?.processPaths ?? [:] { combined.processPaths[name] = path }
+        return combined
+    }
+    func archiveSlice(before cutoff: String) -> Ledger {
+        var archive = Ledger(firstStarted: firstStarted)
+        archive.days = days.filter { $0.key < cutoff }
+        for (key, history) in networks {
+            let past = history.days.filter { $0.key < cutoff }
+            if !past.isEmpty { archive.networks[key] = NetworkHistory(name: history.name, days: past) }
+        }
+        archive.processPaths = processPaths
+        return archive
+    }
+    func hotSlice(from cutoff: String, archivedPaths: [String: String]) -> Ledger {
+        var hot = Ledger(firstStarted: firstStarted)
+        hot.days = days.filter { $0.key >= cutoff }
+        for (key, history) in networks {
+            let current = history.days.filter { $0.key >= cutoff }
+            if !current.isEmpty { hot.networks[key] = NetworkHistory(name: history.name, days: current) }
+        }
+        for (name, path) in processPaths where archivedPaths[name] != path {
+            hot.processPaths[name] = path
+        }
+        return hot
+    }
     enum CodingKeys: String, CodingKey { case version, firstStarted, days, networks, processPaths }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)

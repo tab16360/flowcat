@@ -107,7 +107,7 @@
     <div class="wrap split">
       <div class="reveal">
         <h2>看得懂的历史记录。</h2>
-        <p class="lead">每 10 秒采样、每分钟保存，回头查看，不用猜。</p>
+        <p class="lead">每 10 秒采样、每 5 分钟及休眠退出时增量保存，回头查看，不用猜。</p>
         <ul class="checks">
           <li><strong>趋势有意义。</strong>按小时和按天的柱状图；灰色表示未在记录，绝不当作 0。</li>
           <li><strong>逐日翻看。</strong>箭头和日历可跳到开始记录以来的任意一天。</li>
@@ -147,7 +147,7 @@
     <div class="wrap faq reveal">
       <h2>常见问题</h2>
       <details><summary>会上传我的数据吗？</summary><p>不会。历史保存在本机的 ledger.json 与 disk-ledger.json 中，无需账号，没有遥测，不记录通信内容。只有你手动检查更新时才会访问 GitHub。</p></details>
-      <details><summary>会拖慢我的 Mac 吗？</summary><p>每 10 秒采样一次，每分钟保存一次，只在打开面板时加载界面。SMART 信息按需读取，之后约每 10 分钟刷新。</p></details>
+      <details><summary>会拖慢我的 Mac 吗？</summary><p>每 10 秒采样一次，每 5 分钟仅保存当日增量（历史天数自动归档），只在打开面板时加载界面。SMART 信息按需读取，之后约每 10 分钟刷新。</p></details>
       <details><summary>磁盘读写数字等于 SSD 磨损吗？</summary><p>不完全等于。进程写入来自 macOS 计数器，不是 SSD 闪存的物理写入。用它找出写入最多的应用，用健康页查看磁盘自身报告的数据。</p></details>
       <details><summary>能用于精确计费吗？</summary><p>不能。总量来自物理网卡，包含局域网与协议开销；短暂进程和网络切换可能漏计，适合作为参考，不能替代运营商账单。</p></details>
       <details><summary>升级会丢历史吗？</summary><p>不会。选择“检查更新”，再点“安装并重启”。流量喵会下载并校验安装包、替换自身，保留历史和设置；失败时自动恢复旧版。</p></details>

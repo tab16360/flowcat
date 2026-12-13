@@ -133,12 +133,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     }
     func popoverDidClose(_ notification: Notification) {
         stopOutsideDismissal()
-        // Release the view graph and decoded icons while only the sampler runs.
+        // Release the view graph while only the sampler runs; keep the bounded 64px thumbnail cache
+        // (<= 2 MB) so reopening the panel does not re-read app bundles from disk.
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.popover.isShown else { return }
             self.popover.contentViewController = nil
             self.hosting = nil
-            self.monitor.clearIcons()
         }
     }
     private func startOutsideDismissal() {

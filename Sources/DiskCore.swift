@@ -33,6 +33,39 @@ struct DiskDay: Codable {
     var hours: [String: DiskBucket] = [:]
     var seconds: Double = 0
     var bytes: DiskBytes { processes.values.reduce(into: DiskBytes()) { $0.add($1.bytes) } }
+    private enum CodingKeys: String, CodingKey { case processes, hours, seconds }
+    // Omit path in JSON when it matches the dictionary key; legacy v1 entries decode seamlessly.
+    private struct StoredProcess: Codable {
+        var name: String
+        var path: String?
+        var bytes = DiskBytes()
+    }
+    init(processes: [String: DiskProcessUsage] = [:], hours: [String: DiskBucket] = [:], seconds: Double = 0) {
+        self.processes = processes; self.hours = hours; self.seconds = seconds
+    }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let raw = try container.decode([String: StoredProcess].self, forKey: .processes)
+        var decoded: [String: DiskProcessUsage] = [:]
+        decoded.reserveCapacity(raw.count)
+        for (key, value) in raw {
+            decoded[key] = DiskProcessUsage(name: value.name, path: value.path ?? key, bytes: value.bytes)
+        }
+        processes = decoded
+        hours = try container.decode([String: DiskBucket].self, forKey: .hours)
+        seconds = try container.decode(Double.self, forKey: .seconds)
+    }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        var compact: [String: StoredProcess] = [:]
+        compact.reserveCapacity(processes.count)
+        for (key, value) in processes {
+            compact[key] = StoredProcess(name: value.name, path: value.path == key ? nil : value.path, bytes: value.bytes)
+        }
+        try container.encode(compact, forKey: .processes)
+        try container.encode(hours, forKey: .hours)
+        try container.encode(seconds, forKey: .seconds)
+    }
 }
 enum DiskPeriod: String, CaseIterable {
     case today, seven, thirty, all, date
@@ -54,9 +87,24 @@ enum DiskPeriod: String, CaseIterable {
     }
 }
 struct DiskLedger: Codable {
-    var version = 1
+    static let currentVersion = 2
+    var version = DiskLedger.currentVersion
     var firstStarted: Date = Date()
     var days: [String: DiskDay] = [:]
+    static func archiveURL(for file: URL) -> URL {
+        let directory = file.deletingLastPathComponent()
+        let stem = file.deletingPathExtension().lastPathComponent
+        let ext = file.pathExtension
+        return directory.appendingPathComponent(ext.isEmpty ? "\(stem)-archive" : "\(stem)-archive.\(ext)")
+    }
+    static func merged(archive: DiskLedger?, active: DiskLedger?) -> DiskLedger {
+        guard archive != nil || active != nil else { return DiskLedger() }
+        var combined = DiskLedger(version: currentVersion,
+            firstStarted: [archive?.firstStarted, active?.firstStarted].compactMap { $0 }.min() ?? Date(),
+            days: archive?.days ?? [:])
+        for (day, record) in active?.days ?? [:] { combined.days[day] = record }
+        return combined
+    }
     func sum(_ keys: [String]) -> DiskDay {
         var result = DiskDay()
         for key in keys { if let day = days[key] {
@@ -69,12 +117,13 @@ struct DiskLedger: Codable {
         return result
     }
     // Split short samples at local hour/day boundaries. Distribute integer remainders to the last bucket.
-    mutating func add(from start: Date, to end: Date, processes: [String: DiskProcessUsage], calendar: Calendar = .current) {
+    @discardableResult
+    mutating func add(from start: Date, to end: Date, processes: [String: DiskProcessUsage], calendar: Calendar = .current) -> Set<String> {
         let duration = end.timeIntervalSince(start)
-        guard duration > 0, duration < 45 else { return }
-        var cursor = start, remaining = processes.mapValues(\.bytes)
+        guard duration > 0, duration < 45 else { return [] }
+        var cursor = start, remaining = processes.mapValues(\.bytes), touched: Set<String> = []
         while cursor < end {
-            guard let boundary = calendar.dateInterval(of: .hour, for: cursor)?.end, boundary > cursor else { return }
+            guard let boundary = calendar.dateInterval(of: .hour, for: cursor)?.end, boundary > cursor else { return touched }
             let next = min(end, boundary), seconds = next.timeIntervalSince(cursor)
             let dayKey = DateKeys.day(cursor, calendar: calendar)
             // An absolute hour key keeps the two repeated local hours at the DST fall-back separate.
@@ -94,16 +143,18 @@ struct DiskLedger: Codable {
                 var item = day.processes[id] ?? DiskProcessUsage(name: process.name, path: process.path)
                 item.bytes.add(part); day.processes[id] = item; bucket.bytes.add(part)
             }
-            day.hours[hourKey] = bucket; days[dayKey] = day; cursor = next
+            day.hours[hourKey] = bucket; days[dayKey] = day; touched.insert(dayKey); cursor = next
         }
+        return touched
     }
 }
 struct DiskAccumulator {
     private(set) var lastChanges: [String: DiskProcessUsage] = [:]
+    private(set) var lastTouchedDays: Set<String> = []
     private var previous: DiskSnapshot?
-    mutating func reset() { previous = nil; lastChanges = [:] }
+    mutating func reset() { previous = nil; lastChanges = [:]; lastTouchedDays = [] }
     mutating func apply(_ sample: DiskSnapshot, ledger: inout DiskLedger) -> DiskBytes? {
-        lastChanges = [:]
+        lastChanges = [:]; lastTouchedDays = []
         guard sample.valid else { reset(); return nil }
         defer { previous = sample }
         guard let old = previous else { return nil }
@@ -117,7 +168,7 @@ struct DiskAccumulator {
             item.bytes.add(delta); changes[counter.group] = item; total.add(delta)
         }
         lastChanges = changes
-        ledger.add(from: old.date, to: sample.date, processes: changes)
+        lastTouchedDays = ledger.add(from: old.date, to: sample.date, processes: changes)
         return total
     }
 }

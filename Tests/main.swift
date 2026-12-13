@@ -272,4 +272,34 @@ let legacyPathRestored = try JSONDecoder().decode(Ledger.self, from: JSONSeriali
 expect(pathRestored.processPaths["Example App"] == "/Applications/Example App.app" && legacyPathRestored.processPaths.isEmpty, "process paths persist and legacy histories default to no recorded paths")
 expect(ProcessLocation.existingURL("relative/path") == nil && ProcessLocation.existingURL("/no/such/FlowCat-application.app") == nil, "Finder navigation rejects relative or missing paths")
 expect(ProcessLocation.existingURL("/System/Applications/Utilities/Terminal.app")?.path == "/System/Applications/Utilities/Terminal.app", "Finder navigation resolves an installed application bundle without launching it")
+
+// Compact disk encoding and hot/cold history partitioning.
+let samePathKey = "/Applications/FlowCat.app"
+let compactDay = DiskDay(processes: [
+    samePathKey: DiskProcessUsage(name: "FlowCat", path: samePathKey, bytes: DiskBytes(read: 10, written: 20)),
+    "custom": DiskProcessUsage(name: "Custom", path: "/usr/local/bin/custom", bytes: DiskBytes(read: 1, written: 2))
+], seconds: 10)
+let compactData = try JSONEncoder().encode(compactDay)
+let compactObject = try JSONSerialization.jsonObject(with: compactData) as! [String: Any]
+let compactProcs = compactObject["processes"] as! [String: [String: Any]]
+expect(compactProcs[samePathKey]?["path"] == nil && compactProcs["custom"]?["path"] as? String == "/usr/local/bin/custom", "disk encoding omits duplicate path when matching dictionary key and keeps distinct path")
+let compactDecoded = try JSONDecoder().decode(DiskDay.self, from: compactData)
+expect(compactDecoded.processes[samePathKey]?.path == samePathKey && compactDecoded.processes["custom"]?.path == "/usr/local/bin/custom", "compact disk day restores both implicit and explicit process paths")
+let legacyV1JSON = """
+{"version":1,"firstStarted":0,"days":{"2026-10-10":{"seconds":10,"hours":{},"processes":{"/Applications/Old.app":{"name":"Old","path":"/Applications/Old.app","bytes":{"read":5,"written":9}}}}}}
+""".data(using: .utf8)!
+let legacyV1Decoded = try JSONDecoder().decode(DiskLedger.self, from: legacyV1JSON)
+expect(legacyV1Decoded.days["2026-10-10"]?.processes["/Applications/Old.app"]?.path == "/Applications/Old.app" && legacyV1Decoded.days["2026-10-10"]?.bytes.written == 9, "legacy v1 disk ledger with explicit paths decodes without loss")
+
+var multiDayNet = classified
+multiDayNet.processPaths = ["UU": "/Applications/UU.app", "SSH": "/usr/bin/ssh"]
+let netArchive = multiDayNet.archiveSlice(before: "2026-10-10")
+var multiDayWithNewPath = multiDayNet
+multiDayWithNewPath.processPaths["Browser"] = "/Applications/Browser.app"
+let netHot = multiDayWithNewPath.hotSlice(from: "2026-10-10", archivedPaths: netArchive.processPaths)
+expect(netArchive.days.keys.sorted() == ["2026-10-09"] && netHot.days.keys.sorted() == ["2026-10-10"], "network hot/cold split separates past days from active day")
+expect(netHot.processPaths == ["Browser": "/Applications/Browser.app"], "hot network slice stores only unarchived process path deltas")
+let netMerged = Ledger.merged(archive: netArchive, active: netHot)
+expect(netMerged.sum(keys: ["2026-10-09", "2026-10-10"]).physical.total == 3800 && netMerged.sum(keys: ["2026-10-09"], networkName: "RMB").physical.total == 1000 && netMerged.sum(keys: ["2026-10-10"], networkName: "Phone1").physical.total == 2000, "merged network archive and hot ledger preserve all-network and per-SSID totals")
+expect(netMerged.processPaths.count == 3 && netMerged.processPaths["UU"] == "/Applications/UU.app" && netMerged.processPaths["Browser"] == "/Applications/Browser.app", "merged network archive and hot ledger preserve full process path mapping")
 print("All core and disk checks passed.")

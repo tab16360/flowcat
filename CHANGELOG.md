@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.7.2
+
+Cut FlowCat's own disk writes by over 99%: completed past days are now archived once into `ledger-archive.json` and `disk-ledger-archive.json`, while periodic saves rewrite only today's active data every 5 minutes (plus on pause, sleep, shutdown and quit) instead of rewriting all history every minute. Disk history omits duplicate per-process path strings (~30% smaller JSON), network path tracking records only processes with actual traffic, and the bounded 64px app-icon cache stays in memory across panel opens so reopening the popover no longer re-reads app bundles from disk. Existing v1/v6 history migrates automatically without data loss.
+
+## 1.7.2（中文）
+
+大幅降低流量喵自身的磁盘读写（日写入量下降 99% 以上）：已完成的历史天数归档至 `ledger-archive.json` 与 `disk-ledger-archive.json`（仅在跨天时更新一次），日常定时落盘改为每 5 分钟及暂停、休眠、关机、退出时仅写入当日活跃数据，不再每分钟全量重写全部历史。磁盘账本去除与键名重复的进程路径字段（体积缩减约 30%），网络路径表仅记录实际产生流量的进程；保留最多 128 个 64px 应用图标缩略图缓存（约 ≤2 MB），避免每次打开面板重复读取应用包图标资源。旧版历史自动平滑迁移，不丢失任何记录。
+
 ## 1.7.1
 
 Removed the sponsor entry from the app menus, Settings, website and README.

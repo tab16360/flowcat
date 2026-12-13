@@ -49,7 +49,7 @@ FlowCat is ad-hoc signed and not notarized yet. If macOS blocks the first launch
 
 **Updates:** choose **Check for Updates** in the More menu, then **Install and Relaunch**. FlowCat downloads and verifies the package, replaces itself, keeps your history and settings, and restores the previous version if anything fails. Checks only happen when you ask and only contact GitHub.
 
-History lives in `~/Library/Application Support/流量账本/` (`ledger.json` for network, `disk-ledger.json` for disk). The folder name is kept from earlier versions so upgrades keep your data. Replacing the app never deletes it.
+History lives in `~/Library/Application Support/流量账本/` (`ledger.json` and `ledger-archive.json` for network, `disk-ledger.json` and `disk-ledger-archive.json` for disk). The folder name is kept from earlier versions so upgrades keep your data. Replacing the app never deletes it.
 
 ## Reading the numbers
 
@@ -59,7 +59,7 @@ History lives in `~/Library/Application Support/流量账本/` (`ledger.json` fo
 
 **Disk activity** comes from per-process system counters across all disks, with app helpers merged. It is not the physical NAND writes inside the SSD. Use it to find heavy writers, and the health tab for what the drive itself reports. "Rated endurance used" is the drive's own estimate, not remaining life.
 
-FlowCat only counts time it is running and not paused. It samples every 10 seconds and saves every minute; short-lived processes, sleep and network switches can be missed. Gray chart bars mean "not recorded", never zero.
+FlowCat only counts time it is running and not paused. It samples every 10 seconds and saves every 5 minutes (and on pause, sleep or quit); short-lived processes, sleep and network switches can be missed. Gray chart bars mean "not recorded", never zero.
 
 ## Build from source
 
