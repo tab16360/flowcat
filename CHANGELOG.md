@@ -1,5 +1,15 @@
 # 更新记录
 
+## 1.7.4
+
+- Fixed [#2](https://github.com/tab16360/flowcat/issues/2). Network rankings now show Chinese and other non-ASCII app names correctly.
+- When loading older history, FlowCat recovers names and paths from recognizable byte escapes and combines matching counters. Network totals and recorded time stay unchanged. No manual reset is needed.
+
+## 1.7.4（中文）
+
+- 修复 [#2](https://github.com/tab16360/flowcat/issues/2)，网络排行中的中文等非 ASCII 应用名不再显示为一串以 `M-` 开头的字符。
+- 读取旧账本时自动还原能识别的应用名和路径，合并同名流量。整机总量和记录时长不变，无需清空历史。
+
 ## 1.7.3
 
 - Network sampling updates large process tables in place. The panel computes totals and sorts apps once per refresh.

@@ -12,7 +12,7 @@ ROUNDS=2 python3 Tests/AppBenchmark.py
 APPS=512 ROUNDS=2 python3 Tests/AppBenchmark.py
 ```
 
-## Whole app measurements
+## Whole app measurements for 1.7.3
 
 The harness builds optimized arm64 copies with separate bundle IDs and temporary ledgers. It suppresses location prompts, activation and updater acknowledgement. The timed version disables outside dismissal so both panels remain visible. The installed app stayed running.
 
@@ -63,6 +63,7 @@ Apple silicon, Swift 6.4.4. Each row reports median ns per Ledger.add across fiv
 
 | History | Automated check | Remaining boundary |
 |---|---|---|
+| #2 | Launch a process under a Unicode path and inspect real ps output. Generate UTF-8 escapes, repair old network ledgers and verify totals across hot and cold slices, Wi-Fi and repeated saves. | Truncated names without a recorded path may be unrecoverable. |
 | 2bb959e | Native menu ownership, submenu close and root detachment for 32 settings combinations in both languages. | The test intercepts the blocking click. Actual screen-edge clipping depends on AppKit. |
 | a85d23f | Measure the leading edge of the date controls in hosted windows across 3 widths, 2 heights and 2 languages. | Other display and text sizes. |
 | c361d27 | Private and mapped IPs, 1,024 menu event sequences and native nested tracking notifications. | Physical outside clicks. |

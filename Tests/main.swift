@@ -305,4 +305,5 @@ expect(netMerged.processPaths.count == 3 && netMerged.processPaths["UU"] == "/Ap
 try checkProperties()
 try checkRegressionProperties()
 try checkStateProperties()
+try checkLegacyProcessNames()
 print("All core and disk checks passed.")

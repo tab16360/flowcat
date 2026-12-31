@@ -95,7 +95,7 @@ open build/流量喵.app
 
 ```sh
 bash scripts/package.sh
-# 输出 dist/FlowCat-1.7.3-arm64.zip 及其 SHA-256
+# 输出 dist/FlowCat-1.7.4-arm64.zip 及其 SHA-256
 ```
 
 应用图标与菜单栏猫咪共用 `Sources/BrandIcon.swift` 中的矢量造型。修改后运行 `bash scripts/icons.sh` 重新生成应用图标及站点预览。
@@ -121,7 +121,7 @@ CI 检查核心统计并生成安装包。`main` 上的站点更新由 GitHub Pa
 
 ## 验证状态
 
-1.7.3 已通过本机构建、签名校验、统计与磁盘集成测试，以及隔离目录中的应用替换测试。[性能实测与回归测试说明](Tests/Verification.md)列出了测试条件和结果。权限弹窗和多显示器场景尚未系统验收。
+1.7.4 已通过本机构建、签名校验、统计与磁盘集成测试，以及隔离目录中的应用替换测试。[性能实测与回归测试说明](Tests/Verification.md)列出了测试条件和结果。权限弹窗和多显示器场景尚未系统验收。
 
 ## Windows 版
 

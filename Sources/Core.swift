@@ -100,7 +100,8 @@ struct NetworkHistory: Codable {
     var days: [String: DayRecord] = [:]
 }
 struct Ledger: Codable {
-    var version = 6
+    private static let nativeNamesVersion = 7
+    var version = Ledger.nativeNamesVersion
     var processPaths: [String: String] = [:]
     var firstStarted: Date
     var days: [String: DayRecord] = [:]
@@ -159,6 +160,13 @@ struct Ledger: Codable {
         networks = networks.filter { $0.key.hasPrefix("wifi:") }
         for key in networks.keys {
             networks[key]?.name = String(key.dropFirst(5))
+        }
+        // v7 stores native process names. Read old cold archives without forcing a disk rewrite.
+        if ((try? container.decode(Int.self, forKey: .version)) ?? 0) < Self.nativeNamesVersion {
+            let legacy = LegacyProcessNames(paths: processPaths)
+            processPaths = legacy.paths
+            legacy.repair(&days)
+            for key in Array(networks.keys) { legacy.repair(&networks[key]!.days) }
         }
     }
     mutating func add(day: String, physical: Bytes, processes: [String: Bytes], seconds: Double,
@@ -484,4 +492,84 @@ func commandOutput(_ path: String, _ arguments: [String], locale: String? = nil)
     process.waitUntilExit()
     timeout.cancel()
     return (data, process.terminationStatus == 0)
+}
+
+// BSD ps escapes non-ASCII path bytes in the C locale. Keep numeric samplers separate.
+func processListing() -> String {
+    guard let output = try? commandOutput("/bin/ps", ["-axo", "pid=,comm="], locale: "en_US.UTF-8"),
+          output.success else { return "" }
+    return String(decoding: output.data, as: UTF8.self)
+}
+
+struct LegacyProcessNames {
+    private(set) var paths: [String: String] = [:]
+    private var aliases: [String: String] = [:]
+
+    // Accept only complete multibyte UTF-8 scalars in ps's M-x, M^X and octal space notation.
+    // Leave ASCII, literal backslashes and incomplete escapes untouched.
+    static func decode(_ text: String) -> String {
+        guard text.contains("M-"), text.utf8.allSatisfy({ $0 < 128 }) else { return text }
+        let bytes = Array(text.utf8)
+        var result = [UInt8](), i = 0
+        while i < bytes.count {
+            guard i + 2 < bytes.count, bytes[i] == UInt8(ascii: "M"), bytes[i+1] == UInt8(ascii: "-"),
+                  (0x42...0x74).contains(bytes[i+2]) else {
+                result.append(bytes[i]); i += 1
+                continue
+            }
+            let lead = bytes[i+2] | 0x80
+            let length = lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4
+            var scalar = [lead], j = i + 3
+            while scalar.count < length && j + 2 < bytes.count {
+                if bytes[j...].starts(with: "\\240".utf8) {
+                    scalar.append(0xA0); j += 4
+                } else if bytes[j] == UInt8(ascii: "M"), bytes[j+1] == UInt8(ascii: "^"), (64...95).contains(bytes[j+2]) {
+                    scalar.append(bytes[j+2] + 64); j += 3
+                } else if bytes[j] == UInt8(ascii: "M"), bytes[j+1] == UInt8(ascii: "-"), (33...63).contains(bytes[j+2]) {
+                    scalar.append(bytes[j+2] | 0x80); j += 3
+                } else { break }
+            }
+            guard scalar.count == length, let value = String(bytes: scalar, encoding: .utf8),
+                  let codePoint = value.unicodeScalars.first, codePoint.value >= 0xA0 else {
+                result.append(bytes[i]); i += 1
+                continue
+            }
+            result += scalar
+            i = j
+        }
+        return String(decoding: result, as: UTF8.self)
+    }
+
+    init(paths old: [String: String]) {
+        for (key, raw) in old.sorted(by: { $0.key < $1.key }) {
+            let path = Self.decode(raw)
+            var name = Self.decode(key)
+            // A legacy M-/ byte could have been mistaken for a path separator.
+            if raw != path, raw.hasSuffix(".app"),
+               processIdentity(raw + "/").name == key {
+                name = processIdentity(path + "/").name
+            }
+            if key != name { aliases[key] = name }
+            if paths[name] == nil || key == name { paths[name] = path }
+        }
+    }
+
+    private func repair(_ counters: inout [String: Bytes]) {
+        for key in Array(counters.keys) where aliases[key] != nil || key.contains("M-") {
+            let name = aliases[key] ?? Self.decode(key)
+            if name != key, let bytes = counters.removeValue(forKey: key) {
+                counters[name, default: Bytes()].add(bytes)
+            }
+        }
+    }
+
+    func repair(_ days: inout [String: DayRecord]) {
+        for key in Array(days.keys) {
+            repair(&days[key]!.processes)
+            if days[key]!.breakdown != nil {
+                repair(&days[key]!.breakdown!.internetProcesses)
+                repair(&days[key]!.breakdown!.localProcesses)
+            }
+        }
+    }
 }

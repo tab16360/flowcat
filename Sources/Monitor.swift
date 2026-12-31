@@ -186,9 +186,9 @@ final class TrafficMonitor: ObservableObject {
             let proc = command("/usr/bin/nettop", ["-L", "1", "-n", "-J", "interface,bytes_in,bytes_out"])
             let net = command("/usr/sbin/netstat", ["-ibn"])
             let addresses = command("/sbin/ifconfig", [])
-            let names = command("/bin/ps", ["-axo", "pid=,comm="])
+            let names = processListing()
             let now = Date()
-            DispatchQueue.main.async { self?.apply(proc: proc, net: net, names: names.text, addresses: addresses.text, now: now, network: samplingNetwork) }
+            DispatchQueue.main.async { self?.apply(proc: proc, net: net, names: names, addresses: addresses.text, now: now, network: samplingNetwork) }
           }
         }
     }

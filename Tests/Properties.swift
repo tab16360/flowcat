@@ -219,3 +219,96 @@ func checkStateProperties() throws {
     Localization.shared.forced = nil
     print("PASS: restart, interval, ring, cap, Wi-Fi eligibility and localized updater properties")
 }
+
+// Regression #2. Encode independently using the BSD vis rules for UTF-8 bytes.
+func checkLegacyProcessNames() throws {
+    func escaped(_ value: String) -> String {
+        value.utf8.map { byte in
+            let low = byte & 127
+            if byte < 128 { return String(UnicodeScalar(byte)) }
+            if low == 32 { return "\\240" }
+            if low < 32 { return "M^" + String(UnicodeScalar(low + 64)) }
+            return "M-" + String(UnicodeScalar(low))
+        }.joined()
+    }
+    let issue = "M-eM->M-.M-dM-?M-!M-eM^HM^FM-hM-:M-+"
+    precondition(LegacyProcessNames.decode(issue) == "微信分身")
+    precondition(LegacyProcessNames.decode("M-dM-=\\240M-eM-%M-=") == "你好")
+    for literal in ["M-Player", "M-ABC", "M-1", "M-eM->", "M^@", "M-BM^@", "M-pM^@M^@M^@", "M-mM^ M^@", "M-eM-!M-A", "\\240", "M-中文", "正常应用"] {
+        precondition(LegacyProcessNames.decode(literal) == literal, literal)
+    }
+    for number in stride(from: 0xA0, through: 0x10FFFF, by: 73) {
+        guard let scalar = UnicodeScalar(number) else { continue }
+        let name = "A-" + String(scalar) + " Pro"
+        precondition(LegacyProcessNames.decode(escaped(name)) == name, String(number))
+    }
+
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let bundle = tmp.appendingPathComponent("微信分身 你好 🚀.app")
+    try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let executable = bundle.appendingPathComponent("Demo")
+    try FileManager.default.createSymbolicLink(atPath: executable.path, withDestinationPath: "/bin/sleep")
+    let child = Process()
+    child.executableURL = executable
+    child.arguments = ["15"]
+    try child.run()
+    defer { if child.isRunning { child.terminate() }; child.waitUntilExit() }
+    let line = processListing().split(separator: "\n").first { $0.split(separator: " ").first.map(String.init) == String(child.processIdentifier) }
+    precondition(line?.hasSuffix("/微信分身 你好 🚀.app/Demo") == true, "ps must return native UTF-8 paths")
+
+    let wifi = NetworkContext(key: "wifi:" + issue, name: issue, identified: true)
+    let encoder = JSONEncoder(), decoder = JSONDecoder()
+    encoder.outputFormatting = [.sortedKeys]
+    for name in ["微信分身", "流量喵", "你好", "可用", "App 名称 🚀", "é", "日本語", "한글"] {
+        let old = escaped(name), path = "/Applications/" + name + ".app"
+        for version in [1, 5, 6] {
+            var ledger = Ledger()
+            ledger.version = version
+            ledger.processPaths = [old: escaped(path)]
+            let a = Bytes(received: UInt64(version), sent: 7), b = Bytes(received: 5, sent: 2)
+            var total = a
+            total.add(b)
+            let split = TrafficBreakdown(internet: b, local: a, internetProcesses: [old: b], localProcesses: [old: a])
+            ledger.add(day: "2026-12-01", physical: total, processes: [old: a, name: b], seconds: 10,
+                       network: wifi, breakdown: split, hour: "1")
+            let repaired = try decoder.decode(Ledger.self, from: encoder.encode(ledger))
+            precondition(repaired.processPaths == [name: path])
+            for network in [nil, wifi.name] as [String?] {
+                let day = repaired.day("2026-12-01", networkName: network)
+                precondition(day.processes == [name: total] && day.physical == total)
+                precondition(day.breakdown?.internetProcesses == [name: b] && day.breakdown?.localProcesses == [name: a])
+                precondition(day.monitoredSeconds == 10 && day.hours == ["1": total] && day.withoutLAN?.bytes == b)
+            }
+            let once = try encoder.encode(repaired)
+            let twice = try encoder.encode(decoder.decode(Ledger.self, from: once))
+            precondition(once == twice)
+            var hot = Ledger()
+            hot.processPaths = [name: "/new/" + name + ".app"]
+            hot.add(day: "2026-12-02", physical: a, processes: [name: a], seconds: 10, network: wifi)
+            let merged = Ledger.merged(archive: repaired, active: hot)
+            var expected = total
+            expected.add(a)
+            precondition(merged.sum(keys: ["2026-12-01", "2026-12-02"]).processes == [name: expected])
+            precondition(merged.processPaths == hot.processPaths)
+        }
+    }
+    // In 可 (E5 8F AF), the last byte becomes M-/ and used to split the app path.
+    let rawPath = escaped("/Applications/可用.app")
+    let truncated = processIdentity(rawPath + "/Contents/MacOS/Demo").name
+    precondition(truncated != escaped("可用"))
+    var legacy = Ledger()
+    legacy.processPaths = [truncated: rawPath, issue: "/old/" + issue + ".app", "微信分身": "/new/微信分身.app"]
+    legacy.add(day: "d", physical: Bytes(sent: 9), processes: [truncated: Bytes(sent: 9)], seconds: 1)
+    var json = try JSONSerialization.jsonObject(with: encoder.encode(legacy)) as! [String: Any]
+    json.removeValue(forKey: "version")
+    let restored = try decoder.decode(Ledger.self, from: JSONSerialization.data(withJSONObject: json))
+    precondition(restored.day("d").processes == ["可用": Bytes(sent: 9)])
+    precondition(restored.processPaths == ["可用": "/Applications/可用.app", "微信分身": "/new/微信分身.app"])
+
+    var literal = Ledger()
+    literal.processPaths = [issue: "/Applications/" + issue + ".app"]
+    let native = try decoder.decode(Ledger.self, from: encoder.encode(literal))
+    precondition(native.processPaths == literal.processPaths)
+    print("PASS: #2 UTF-8 escape decoding, migration, duplicate merging, Wi-Fi, archive and repeat saves")
+}

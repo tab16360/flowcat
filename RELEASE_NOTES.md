@@ -1,17 +1,15 @@
-# FlowCat 1.7.3
+# FlowCat 1.7.4
 
-- Network sampling updates large process tables in place. The panel computes totals and sorts apps once per refresh.
-- Fixed missing process details in single-day Wi-Fi lookups and kept network counters from overflowing.
-- Hourly charts now follow the local day, including 23-hour and 25-hour days when daylight saving time changes.
+- Fixed [#2](https://github.com/tab16360/flowcat/issues/2). Network rankings now show Chinese and other non-ASCII app names correctly.
+- When loading older history, FlowCat recovers names and paths from recognizable byte escapes and combines matching counters. Network totals and recorded time stay unchanged. No manual reset is needed.
 
-Requires macOS 13 or later on Apple Silicon. Your network and disk history stays in place. From 1.4.0 or later, choose Check for Updates → Install and Relaunch.
+Requires macOS 13 or later on Apple Silicon. From 1.4.0 or later, choose Check for Updates → Install and Relaunch.
 
 ---
 
-# 流量喵 1.7.3
+# 流量喵 1.7.4
 
-- 网络采样时直接更新进程表，减少大账本的复制开销。面板每次刷新只需汇总一次、排序一次。
-- 修复按 Wi-Fi 查询单日记录时进程明细缺失的问题，避免网络计数溢出导致应用退出。
-- 小时趋势图按当地实际时间展示，夏令时切换日也能正确显示 23 或 25 个小时。
+- 修复 [#2](https://github.com/tab16360/flowcat/issues/2)，网络排行中的中文等非 ASCII 应用名不再显示为一串以 `M-` 开头的字符。
+- 读取旧账本时自动还原能识别的应用名和路径，合并同名流量。整机总量和记录时长不变，无需清空历史。
 
-适用于 Apple Silicon Mac，要求 macOS 13 或更高版本。升级保留已有网络和磁盘历史。1.4.0 及以上版本可在“检查更新”中选择“安装并重启”。
+适用于 Apple Silicon Mac，要求 macOS 13 或更高版本。1.4.0 及以上版本可在“检查更新”中选择“安装并重启”。
