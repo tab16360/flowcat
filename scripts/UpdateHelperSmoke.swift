@@ -2,6 +2,12 @@ import Foundation
 
 @main enum UpdateHelperSmoke {
     static func main() throws {
+        for language in AppLanguage.allCases {
+            Localization.shared.forced = language
+            try verifyInstall(targetName: tr("Installed ' literal.app", "流量喵 ' 测试.app"))
+        }
+    }
+    static func verifyInstall(targetName: String) throws {
         let manager = FileManager.default
         let source = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
         let version = try UpdateInstaller.metadata(source)["CFBundleShortVersionString"] as! String
@@ -10,7 +16,7 @@ import Foundation
         let cacheBase = UpdateInstaller.cacheRoot.appendingPathComponent("smoke-\(UUID().uuidString)")
         try manager.createDirectory(at: cacheBase, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: root); try? manager.removeItem(at: cacheBase) }
-        let target = root.appendingPathComponent("Installed ' literal.app")
+        let target = root.appendingPathComponent(targetName)
         try manager.copyItem(at: source, to: target)
         let plistURL = target.appendingPathComponent("Contents/Info.plist")
         var plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: plistURL), format: nil) as! [String: Any]
@@ -32,6 +38,6 @@ import Foundation
         helper.waitUntilExit()
         guard helper.terminationStatus == 0, try UpdateInstaller.metadata(target)["CFBundleShortVersionString"] as? String == version,
             try UpdateInstaller.metadata(workspace.deletingLastPathComponent().appendingPathComponent("previous.app"))["CFBundleShortVersionString"] as? String == "0.0.0" else { throw updateError("Detached updater smoke check failed") }
-        print("PASS: real packaged executable runs detached updater and replaces isolated app without starting GUI or sampler")
+        print("PASS: \(Localization.shared.forced!.rawValue) real packaged executable runs detached updater and replaces isolated app without starting GUI or sampler")
     }
 }

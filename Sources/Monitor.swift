@@ -2,36 +2,16 @@ import AppKit
 import Foundation
 import ServiceManagement
 
-struct CommandResult { var text: String; var error: String; var success: Bool }
-func command(_ path: String, _ arguments: [String]) -> CommandResult {
-    let process = Process()
-    let output = Pipe(), errors = Pipe()
-    process.executableURL = URL(fileURLWithPath: path)
-    process.arguments = arguments
-    process.standardOutput = output
-    process.standardError = errors
-    var environment = ProcessInfo.processInfo.environment
-    environment["LC_ALL"] = "C"
-    process.environment = environment
-    do { try process.run() } catch { return CommandResult(text: "", error: error.localizedDescription, success: false) }
-    // Drain both pipes concurrently to avoid blocking on machines with many sockets.
-    let group = DispatchGroup()
-    var stdout = Data(), stderr = Data()
-    group.enter(); DispatchQueue.global().async { stdout = output.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-    group.enter(); DispatchQueue.global().async { stderr = errors.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-    let deadline = Date().addingTimeInterval(8)
-    while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-    if process.isRunning { process.terminate() }
-    process.waitUntilExit(); group.wait()
-    return CommandResult(text: String(decoding: stdout, as: UTF8.self),
-        error: String(decoding: stderr, as: UTF8.self), success: process.terminationStatus == 0)
+private func command(_ path: String, _ arguments: [String]) -> (text: String, success: Bool) {
+    guard let output = try? commandOutput(path, arguments, locale: "C") else { return ("", false) }
+    return (String(decoding: output.data, as: UTF8.self), output.success)
 }
 final class TrafficMonitor: ObservableObject {
     static let saveInterval: TimeInterval = 300
     let disk: DiskMonitor
     @Published var diskTab = false
     @Published var searchFocusRequest = 0
-    @Published var ledger: Ledger
+    var ledger: Ledger
     @Published var status = tr("Starting…", "正在开始采集…")
     // Drives the error banner; status text is localized and must not be parsed.
     @Published var statusIsError = false
@@ -115,14 +95,15 @@ final class TrafficMonitor: ObservableObject {
         }
     }
     var selected: DayRecord {
-        ledger.sum(keys: DateKeys.keys(period: period, now: Date(), available: Array(ledger.days.keys)),
-                   networkName: selectedNetwork == "__all__" ? nil : selectedNetwork)
+        let keys = DateKeys.keys(period: period, now: Date(), available: period == 2 ? Array(ledger.days.keys) : [])
+        let name = selectedNetwork == "__all__" ? nil : selectedNetwork
+        if keys.count == 1 { return ledger.day(keys[0], networkName: name) }
+        return ledger.sum(keys: keys, networkName: name)
     }
     var networkNames: [String] {
         guard currentNetwork.identified else { return [] }
         return Array(Set(ledger.networks.values.map(\.name) + [currentNetwork.name])).sorted()
     }
-    var rows: [(String, Bytes)] { selected.processes.sorted { $0.value.total > $1.value.total } }
     func refreshLoginStatus() { loginEnabled = SMAppService.mainApp.status == .enabled }
     func setLogin(_ enabled: Bool) throws {
         defer { refreshLoginStatus() }
@@ -138,8 +119,6 @@ final class TrafficMonitor: ObservableObject {
         }
         return nil
     }
-    func reveal(_ name: String) { if let url = path(for: name) { ProcessLocation.reveal(url.path) } }
-    func clearIcons() { icons.removeAll(); iconOrder.removeAll(); missingIcons.removeAll() }
     func loadDiskIcon(_ name: String, path: String) {
         if path.hasSuffix(".app") {
             if appPaths[name] != path { appPaths[name] = path; missingIcons.remove(name) }
@@ -218,17 +197,11 @@ final class TrafficMonitor: ObservableObject {
         for line in text.split(separator: "\n") {
             let parts = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
             guard parts.count == 2 else { continue }
-            let path = String(parts[1])
-            if let end = path.range(of: ".app/") {
-                let app = String(path[..<end.lowerBound]) + ".app"
-                result[String(parts[0])] = (URL(fileURLWithPath: app).deletingPathExtension().lastPathComponent, app)
-            } else if path.contains("/claude/") || path.contains("/claude-code/") {
-                result[String(parts[0])] = ("Claude Code", path)
-            } else { result[String(parts[0])] = (URL(fileURLWithPath: path).lastPathComponent, path) }
+            result[String(parts[0])] = processIdentity(String(parts[1]), groupClaude: true)
         }
         return result
     }
-    private func apply(proc: CommandResult, net: CommandResult, names: String, addresses: String, now: Date, network: NetworkContext) {
+    private func apply(proc: (text: String, success: Bool), net: (text: String, success: Bool), names: String, addresses: String, now: Date, network: NetworkContext) {
         inFlight = false
         guard !paused else { oldTime = nil; return }
         let processes = Parsers.processes(proc.text), interfaces = Parsers.interfaces(net.text)
@@ -248,6 +221,8 @@ final class TrafficMonitor: ObservableObject {
             let interval = now.timeIntervalSince(previous)
             // Do not attribute sleep, pause or missed samples as observed history.
             if interval > 0 && interval < 45 && oldNetwork == network && currentNetwork == network {
+                // Publish once before mutating the ledger in place. @Published copies it on write.
+                objectWillChange.send()
                 var physical = Bytes(), deltas: [String: Bytes] = [:]
                 var activeInterfaces: [String] = []
                 for (name, value) in interfaces {
@@ -264,7 +239,7 @@ final class TrafficMonitor: ObservableObject {
                     let name = item?.0 ?? value.name
                     let delta = value.bytes.difference(from: old.bytes)
                     guard delta.total > 0 else { continue }
-                    var sum = deltas[name] ?? Bytes(); sum.add(delta); deltas[name] = sum
+                    deltas[name, default: Bytes()].add(delta)
                     if let path = item?.1, path.hasPrefix("/"), ledger.processPaths[name] != path {
                         ledger.processPaths[name] = path
                     }
@@ -314,37 +289,22 @@ final class TrafficMonitor: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let all = tr("All networks", "全部网络"), interface = tr("Physical interfaces", "整机网卡")
         var content = tr("Date,Network,Category,Bytes downloaded,Bytes uploaded,Monitored seconds\n", "日期,网络,分类,下载字节,上传字节,监控秒数\n")
-        for key in ledger.days.keys.sorted() {
-            let d = ledger.days[key]!
-            content += "\(key),\(all),\(interface),\(d.physical.received),\(d.physical.sent),\(Int(d.monitoredSeconds))\n"
-            for (name, b) in d.processes.sorted(by: { $0.key < $1.key }) {
-                let escaped = name.replacingOccurrences(of: "\"", with: "\"\"")
-                // Prevent spreadsheet formula interpretation of executable names.
-                let safe = ["=", "+", "-", "@"].contains(String(escaped.prefix(1))) ? "'" + escaped : escaped
-                content += "\(key),\(all),\"\(safe)\",\(b.received),\(b.sent),\n"
-            }
-        }
-        func csvField(_ value: String) -> String {
-            var escaped = value.replacingOccurrences(of: "\"", with: "\"\"")
-            if ["=", "+", "-", "@"].contains(String(escaped.prefix(1))) { escaped = "'" + escaped }
-            return "\"" + escaped + "\""
-        }
-        for history in ledger.networks.values.sorted(by: { $0.name < $1.name }) {
-            for key in history.days.keys.sorted() {
-                let d = history.days[key]!
-                content += "\(key),\(csvField(history.name)),\(interface),\(d.physical.received),\(d.physical.sent),\(Int(d.monitoredSeconds))\n"
+        let networks = ledger.networks.values.sorted { $0.name < $1.name }
+        let groups = [(all, ledger.days)] + networks.map { (csvField($0.name), $0.days) }
+        for (network, days) in groups {
+            for (key, d) in days.sorted(by: { $0.key < $1.key }) {
+                content += "\(key),\(network),\(interface),\(d.physical.received),\(d.physical.sent),\(Int(d.monitoredSeconds))\n"
                 for (name, b) in d.processes.sorted(by: { $0.key < $1.key }) {
-                    content += "\(key),\(csvField(history.name)),\(csvField(name)),\(b.received),\(b.sent),\n"
+                    content += "\(key),\(network),\(csvField(name)),\(b.received),\(b.sent),\n"
                 }
             }
         }
-        func estimateCSV(day: String, network: String, record: DayRecord) {
-            guard let estimate = record.withoutLAN else { return }
-            content += "\(day),\(csvField(network)),\(tr("Physical interfaces (LAN excluded, estimate)", "整机网卡（扣除局域网估算）")),\(estimate.bytes.received),\(estimate.bytes.sent),\(Int(estimate.seconds))\n"
-        }
-        for (day, record) in ledger.days.sorted(by: { $0.key < $1.key }) { estimateCSV(day: day, network: all, record: record) }
-        for history in ledger.networks.values.sorted(by: { $0.name < $1.name }) {
-            for (day, record) in history.days.sorted(by: { $0.key < $1.key }) { estimateCSV(day: day, network: history.name, record: record) }
+        let category = tr("Physical interfaces (LAN excluded, estimate)", "整机网卡（扣除局域网估算）")
+        for (network, days) in groups {
+            for (day, record) in days.sorted(by: { $0.key < $1.key }) {
+                guard let estimate = record.withoutLAN else { continue }
+                content += "\(day),\(network == all ? csvField(all) : network),\(category),\(estimate.bytes.received),\(estimate.bytes.sent),\(Int(estimate.seconds))\n"
+            }
         }
         do { try ("\u{FEFF}" + content).write(to: url, atomically: true, encoding: .utf8) }
         catch { status = tr("Export failed: ", "导出失败：") + error.localizedDescription; statusIsError = true }

@@ -153,7 +153,7 @@ struct DiskAlertView: View {
         let byMinute = Dictionary(uniqueKeysWithValues: minutes.map { ($0.minute, $0) })
         let top = max(1, minutes.map(\.bytes).max() ?? 0)
         return VStack(alignment: .leading, spacing: 8) {
-            HStack { Text(tr("Last hour · writes per minute", "最近一小时 · 每分钟写入")); Spacer(); Text(diskVolume(minutes.reduce(0) { DiskBytes.plus($0, $1.bytes) })) }.font(.system(size: 11, weight: .medium))
+            HStack { Text(tr("Last hour · writes per minute", "最近一小时 · 每分钟写入")); Spacer(); Text(diskVolume(minutes.reduce(0) { saturatingAdd($0, $1.bytes) })) }.font(.system(size: 11, weight: .medium))
             GeometryReader { geometry in
                 HStack(alignment: .bottom, spacing: 2) {
                     ForEach((current-59)...current, id: \.self) { minute in

@@ -11,8 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     private var outsideMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var menuObservers: [NSObjectProtocol] = []
-    private var menuDepth = 0
-    private var menuTracking: Bool { menuDepth > 0 }
+    private var menus = MenuTracking()
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Avoid two samplers double-counting the same computer after repeated clicks.
         let identifier = Bundle.main.bundleIdentifier ?? "local.gww.trafficledger"
@@ -146,15 +145,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         // Native picker menus can leave transient popovers open after tracking.
         // Keep menu item selection intact, then explicitly close on the next outside click.
         let center = NotificationCenter.default
-        menuObservers.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in self?.menuDepth += 1 })
-        menuObservers.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in if let self { self.menuDepth = max(0, self.menuDepth - 1) } })
+        menuObservers.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in self?.menus.begin() })
+        menuObservers.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in self?.menus.end() })
         let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         outsideMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in
-            guard let self, self.popover.isShown, !self.menuTracking else { return }
+            guard let self, self.popover.isShown, self.menus.canDismiss else { return }
             self.popover.performClose(nil)
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-            guard let self, self.popover.isShown, !self.menuTracking else { return event }
+            guard let self, self.popover.isShown, self.menus.canDismiss else { return event }
             if event.window?.level == .popUpMenu { return event }
             // Info and calendar popovers open in their own windows above the panel.
             if let window = event.window, NSStringFromClass(type(of: window)).contains("Popover") { return event }
@@ -171,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
         outsideMouseMonitor = nil; localMouseMonitor = nil
         for observer in menuObservers { NotificationCenter.default.removeObserver(observer) }
-        menuObservers.removeAll(); menuDepth = 0
+        menuObservers.removeAll(); menus = MenuTracking()
     }
     @MainActor @objc private func checkUpdates() { UpdateChecker.shared.check() }
     @objc private func openDiskAlerts() { popover.performClose(nil); DiskAlertWindow.shared.show(monitor.disk) }

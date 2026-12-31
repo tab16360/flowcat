@@ -121,21 +121,22 @@ struct DiskView: View {
         }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.35).help(help).accessibilityLabel(help)
     }
     private func summary(_ record: DiskDay) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 6 : 7) {
+        let bytes = record.bytes
+        return VStack(alignment: .leading, spacing: compact ? 6 : 7) {
             HStack {
                 Text(tr("\(periodTitle) · process writes", "\(periodTitle)进程写入"))
                 Spacer()
                 Text(coverageText(record.seconds)).monospacedDigit()
             }.font(.system(size: 11)).foregroundStyle(palette.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                let parts = diskVolume(record.bytes.written).split(separator: " ", maxSplits: 1)
+                let parts = diskVolume(bytes.written).split(separator: " ", maxSplits: 1)
                 Text(String(parts[0])).font(.system(size: compact ? 28 : 34, weight: .semibold, design: .rounded)).monospacedDigit()
                 Text(parts.count > 1 ? String(parts[1]) : "B").font(.system(size: 16, weight: .medium)).foregroundStyle(palette.secondary)
                 Spacer(minLength: 0)
             }
             HStack(spacing: 14) {
-                Text(tr("Read \(diskVolume(record.bytes.read))", "读取 \(diskVolume(record.bytes.read))"))
-                Text(tr("Total \(diskVolume(record.bytes.total))", "总读写 \(diskVolume(record.bytes.total))"))
+                Text(tr("Read \(diskVolume(bytes.read))", "读取 \(diskVolume(bytes.read))"))
+                Text(tr("Total \(diskVolume(bytes.total))", "总读写 \(diskVolume(bytes.total))"))
             }.font(.system(size: 11)).foregroundStyle(palette.secondary).monospacedDigit()
             if !compact { trend }
             Rectangle().fill(palette.border).frame(height: 0.5)
@@ -153,15 +154,10 @@ struct DiskView: View {
         let calendar = Calendar.current
         if disk.period == .today || disk.period == .date {
             let date = disk.period == .today ? Date() : disk.selectedDate
-            let key = DateKeys.day(date), start = calendar.startOfDay(for: date)
-            guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
-            var points: [TrendPoint] = [], cursor = start
-            while cursor < end {
-                let hour = String(Int(cursor.timeIntervalSince1970))
-                points.append(TrendPoint(label: hourLabel(cursor), value: disk.ledger.days[key]?.hours[hour]?.bytes.written))
-                guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor), next > cursor else { break }; cursor = next
+            let hours = disk.ledger.days[DateKeys.day(date)]?.hours
+            return DateKeys.hours(on: date, calendar: calendar).map { hour in
+                TrendPoint(label: hourLabel(hour), value: hours?[String(Int(hour.timeIntervalSince1970))]?.bytes.written)
             }
-            return points
         }
         var keys = disk.keys
         if disk.period == .all {
@@ -191,12 +187,7 @@ struct DiskView: View {
                     + (disk.denied > 0 ? tr("\n\n\(disk.sampledProcesses) processes are readable and \(disk.denied) are restricted by macOS; only sampled data is shown.", "\n\n当前 \(disk.sampledProcesses) 个进程可采集，\(disk.denied) 个受系统权限限制，只展示已采集数据。") : ""),
                     help: tr("About this ranking", "排行口径"))
                 Spacer()
-                if compact {
-                    Button { searchVisible.toggle(); if !searchVisible { search = "" } } label: {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(searchVisible ? palette.accent : palette.secondary)
-                            .frame(width: 18, height: 18).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(tr("Search processes (⌘F)", "搜索进程（⌘F）")).accessibilityLabel(tr("Search processes", "搜索进程"))
-                }
+                if compact { searchToggle(visible: $searchVisible, text: $search, palette: palette) }
                 PanelSortMenu(selection: $sort, options: [tr("Writes", "写入量"), tr("Reads", "读取量"), tr("Total", "总读写")], label: tr("Sort processes", "磁盘排行排序"))
             }
             if !compact || searchVisible || !search.isEmpty {

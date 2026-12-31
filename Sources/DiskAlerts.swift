@@ -93,17 +93,17 @@ struct DiskAlertEngine {
                 if item.slots[slot].minute != m { item.slots[slot] = DiskAlertMinute(minute: m) }
                 let part = next == end ? remaining : min(remaining, UInt64(Double(written) * seconds / duration))
                 remaining -= part
-                item.slots[slot].bytes = DiskBytes.plus(item.slots[slot].bytes, part)
+                item.slots[slot].bytes = saturatingAdd(item.slots[slot].bytes, part)
                 item.slots[slot].seconds += seconds
                 if policy.sustainedMBps > 0 && Double(written) / duration >= policy.sustainedMBps * 1e6 { item.slots[slot].highSeconds += seconds }
                 cursor = next
             }
             let ten = item.slots.filter { $0.minute >= minute - 10 && $0.minute < minute }
             let hour = item.slots.filter { $0.minute > minute - 60 && $0.minute <= minute }
-            let tenBytes = ten.reduce(UInt64(0)) { DiskBytes.plus($0, $1.bytes) }
+            let tenBytes = ten.reduce(UInt64(0)) { saturatingAdd($0, $1.bytes) }
             let tenSeconds = ten.reduce(0) { $0 + $1.seconds }
             let high = ten.reduce(0) { $0 + $1.highSeconds }
-            let hourBytes = hour.reduce(UInt64(0)) { DiskBytes.plus($0, $1.bytes) }
+            let hourBytes = hour.reduce(UInt64(0)) { saturatingAdd($0, $1.bytes) }
             let dayBytes = daily[path]?.bytes.written ?? 0
             let candidates: [(DiskAlertKind, Bool, UInt64, Double)] = [
                 (.sustained, policy.sustainedMBps > 0 && end.timeIntervalSince(item.continuousSince ?? end) >= 600 && tenSeconds >= 570 && high >= 480, tenBytes, tenSeconds),

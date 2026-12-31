@@ -34,11 +34,15 @@ func appDate(_ date: Date, date dateStyle: Date.FormatStyle.DateStyle, time: Dat
 func hourLabel(_ date: Date, calendar: Calendar = .current) -> String { String(format: "%02d:00", calendar.component(.hour, from: date)) }
 func tr(_ english: String, _ chinese: String) -> String { Localization.shared.isChinese ? chinese : english }
 
+func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 {
+    a > UInt64.max - b ? .max : a + b
+}
+
 struct Bytes: Codable, Equatable {
     var received: UInt64 = 0
     var sent: UInt64 = 0
-    var total: UInt64 { received + sent }
-    mutating func add(_ other: Bytes) { received += other.received; sent += other.sent }
+    var total: UInt64 { saturatingAdd(received, sent) }
+    mutating func add(_ other: Bytes) { received = saturatingAdd(received, other.received); sent = saturatingAdd(sent, other.sent) }
     func difference(from old: Bytes) -> Bytes {
         Bytes(received: received >= old.received ? received - old.received : 0,
               sent: sent >= old.sent ? sent - old.sent : 0)
@@ -62,10 +66,28 @@ struct DayRecord: Codable {
     // Hour buckets keyed by the hour's start epoch; absent for history recorded before 1.7.
     var hours: [String: Bytes]? = nil
     var hoursWithoutLAN: [String: Bytes]? = nil
-    mutating func addHour(_ key: String?, physical: Bytes, withoutLAN: LANExcludedTotal?) {
-        guard let key else { return }
-        var all = hours ?? [:]; all[key, default: Bytes()].add(physical); hours = all
-        if let withoutLAN { var lan = hoursWithoutLAN ?? [:]; lan[key, default: Bytes()].add(withoutLAN.bytes); hoursWithoutLAN = lan }
+    mutating func accumulate(_ sample: DayRecord) {
+        physical.add(sample.physical)
+        monitoredSeconds += sample.monitoredSeconds
+        for (name, bytes) in sample.processes { processes[name, default: Bytes()].add(bytes) }
+        if let value = sample.breakdown {
+            if breakdown == nil { breakdown = TrafficBreakdown() }
+            breakdown?.add(value)
+        }
+        if let value = sample.withoutLAN {
+            if withoutLAN == nil { withoutLAN = LANExcludedTotal() }
+            withoutLAN?.add(value)
+        }
+    }
+    mutating func add(_ sample: DayRecord, hour: String?) {
+        accumulate(sample)
+        guard let hour else { return }
+        if hours == nil { hours = [:] }
+        hours?[hour, default: Bytes()].add(sample.physical)
+        if let value = sample.withoutLAN {
+            if hoursWithoutLAN == nil { hoursWithoutLAN = [:] }
+            hoursWithoutLAN?[hour, default: Bytes()].add(value.bytes)
+        }
     }
 }
 struct NetworkContext: Equatable {
@@ -111,27 +133,21 @@ struct Ledger: Codable {
         for (name, path) in active?.processPaths ?? [:] { combined.processPaths[name] = path }
         return combined
     }
-    func archiveSlice(before cutoff: String) -> Ledger {
-        var archive = Ledger(firstStarted: firstStarted)
-        archive.days = days.filter { $0.key < cutoff }
+    private func slice(paths: [String: String], including keep: (String) -> Bool) -> Ledger {
+        var result = Ledger(firstStarted: firstStarted)
+        result.processPaths = paths
+        result.days = days.filter { keep($0.key) }
         for (key, history) in networks {
-            let past = history.days.filter { $0.key < cutoff }
-            if !past.isEmpty { archive.networks[key] = NetworkHistory(name: history.name, days: past) }
+            let selected = history.days.filter { keep($0.key) }
+            if !selected.isEmpty { result.networks[key] = NetworkHistory(name: history.name, days: selected) }
         }
-        archive.processPaths = processPaths
-        return archive
+        return result
+    }
+    func archiveSlice(before cutoff: String) -> Ledger {
+        slice(paths: processPaths) { $0 < cutoff }
     }
     func hotSlice(from cutoff: String, archivedPaths: [String: String]) -> Ledger {
-        var hot = Ledger(firstStarted: firstStarted)
-        hot.days = days.filter { $0.key >= cutoff }
-        for (key, history) in networks {
-            let current = history.days.filter { $0.key >= cutoff }
-            if !current.isEmpty { hot.networks[key] = NetworkHistory(name: history.name, days: current) }
-        }
-        for (name, path) in processPaths where archivedPaths[name] != path {
-            hot.processPaths[name] = path
-        }
-        return hot
+        slice(paths: processPaths.filter { archivedPaths[$0.key] != $0.value }) { $0 >= cutoff }
     }
     enum CodingKeys: String, CodingKey { case version, firstStarted, days, networks, processPaths }
     init(from decoder: Decoder) throws {
@@ -151,62 +167,40 @@ struct Ledger: Codable {
         // Subtract only observed physical-interface LAN deltas from the same interval.
         // Clamp each direction independently; never infer older intervals from aggregate history.
         let withoutLAN = breakdown.map { LANExcludedTotal(bytes: physical.difference(from: $0.local), seconds: seconds) }
-        var record = days[day] ?? DayRecord()
-        record.physical.add(physical)
-        record.monitoredSeconds += seconds
-        for (name, value) in processes {
-            var bytes = record.processes[name] ?? Bytes()
-            bytes.add(value)
-            record.processes[name] = bytes
-        }
-        if let breakdown { var value = record.breakdown ?? TrafficBreakdown(); value.add(breakdown); record.breakdown = value }
-        if let withoutLAN { var value = record.withoutLAN ?? LANExcludedTotal(); value.add(withoutLAN); record.withoutLAN = value }
-        record.addHour(hour, physical: physical, withoutLAN: withoutLAN)
-        days[day] = record
+        let sample = DayRecord(physical: physical, processes: processes, monitoredSeconds: seconds,
+                               breakdown: breakdown, withoutLAN: withoutLAN)
+        days[day, default: DayRecord()].add(sample, hour: hour)
         guard network.identified, network.key.hasPrefix("wifi:") else { return }
-        var history = networks[network.key] ?? NetworkHistory(name: network.name)
-        history.name = network.name
-        var netDay = history.days[day] ?? DayRecord()
-        netDay.physical.add(physical); netDay.monitoredSeconds += seconds
-        for (name, value) in processes {
-            var bytes = netDay.processes[name] ?? Bytes(); bytes.add(value); netDay.processes[name] = bytes
-        }
-        if let breakdown { var value = netDay.breakdown ?? TrafficBreakdown(); value.add(breakdown); netDay.breakdown = value }
-        if let withoutLAN { var value = netDay.withoutLAN ?? LANExcludedTotal(); value.add(withoutLAN); netDay.withoutLAN = value }
-        netDay.addHour(hour, physical: physical, withoutLAN: withoutLAN)
-        history.days[day] = netDay; networks[network.key] = history
+        networks[network.key, default: NetworkHistory(name: network.name)].name = network.name
+        networks[network.key]?.days[day, default: DayRecord()].add(sample, hour: hour)
     }
     func day(_ key: String, networkName: String? = nil) -> DayRecord {
-        networkName.map { selected in networks.values.filter { $0.name == selected }.reduce(into: DayRecord()) { result, history in
-            guard let day = history.days[key] else { return }
-            result = Ledger.merge(result, day)
-        } } ?? days[key] ?? DayRecord()
-    }
-    private static func merge(_ a: DayRecord, _ b: DayRecord) -> DayRecord {
-        var result = a
-        result.physical.add(b.physical); result.monitoredSeconds += b.monitoredSeconds
-        if let estimate = b.withoutLAN { var value = result.withoutLAN ?? LANExcludedTotal(); value.add(estimate); result.withoutLAN = value }
-        for (key, bytes) in b.hours ?? [:] { var value = result.hours ?? [:]; value[key, default: Bytes()].add(bytes); result.hours = value }
-        for (key, bytes) in b.hoursWithoutLAN ?? [:] { var value = result.hoursWithoutLAN ?? [:]; value[key, default: Bytes()].add(bytes); result.hoursWithoutLAN = value }
+        guard let networkName else { return days[key] ?? DayRecord() }
+        var matches = networks.values.lazy.filter { $0.name == networkName }.compactMap { $0.days[key] }.makeIterator()
+        guard var result = matches.next() else { return DayRecord() }
+        while let day = matches.next() {
+            result.accumulate(day)
+            for (hour, bytes) in day.hours ?? [:] {
+                if result.hours == nil { result.hours = [:] }
+                result.hours?[hour, default: Bytes()].add(bytes)
+            }
+            for (hour, bytes) in day.hoursWithoutLAN ?? [:] {
+                if result.hoursWithoutLAN == nil { result.hoursWithoutLAN = [:] }
+                result.hoursWithoutLAN?[hour, default: Bytes()].add(bytes)
+            }
+        }
         return result
     }
     func sum(keys: [String], networkName: String? = nil) -> DayRecord {
         var result = DayRecord()
-        let sources: [[String: DayRecord]] = networkName.map { selected in
+        let sources = networkName.map { selected in
             networks.values.filter { $0.name == selected }.map(\.days)
         } ?? [days]
-        for source in sources { for key in keys {
-            guard let day = source[key] else { continue }
-            result.physical.add(day.physical)
-            result.monitoredSeconds += day.monitoredSeconds
-            if let estimate = day.withoutLAN { var value = result.withoutLAN ?? LANExcludedTotal(); value.add(estimate); result.withoutLAN = value }
-            if let breakdown = day.breakdown { var value = result.breakdown ?? TrafficBreakdown(); value.add(breakdown); result.breakdown = value }
-            for (name, bytes) in day.processes {
-                var value = result.processes[name] ?? Bytes()
-                value.add(bytes)
-                result.processes[name] = value
+        for source in sources {
+            for key in keys {
+                if let day = source[key] { result.accumulate(day) }
             }
-        } }
+        }
         return result
     }
 }
@@ -244,6 +238,17 @@ enum Parsers {
     }
 }
 enum DateKeys {
+    // Iterate absolute hour boundaries, including repeated hours and partial DST transitions.
+    static func hours(on date: Date, calendar: Calendar = .current) -> [Date] {
+        guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }
+        var cursor = day.start, result: [Date] = []
+        while cursor < day.end {
+            guard let hour = calendar.dateInterval(of: .hour, for: cursor), hour.end > cursor else { break }
+            result.append(hour.start)
+            cursor = hour.end
+        }
+        return result
+    }
     static func hour(_ date: Date, calendar: Calendar = .current) -> String {
         let start = calendar.dateInterval(of: .hour, for: date)?.start ?? date
         return String(Int(start.timeIntervalSince1970))
@@ -307,8 +312,8 @@ struct TrafficBreakdown: Codable {
     var seconds: Double = 0
     mutating func add(_ other: TrafficBreakdown) {
         internet.add(other.internet); local.add(other.local); seconds += other.seconds
-        for (name, bytes) in other.internetProcesses { var b = internetProcesses[name] ?? Bytes(); b.add(bytes); internetProcesses[name] = b }
-        for (name, bytes) in other.localProcesses { var b = localProcesses[name] ?? Bytes(); b.add(bytes); localProcesses[name] = b }
+        for (name, bytes) in other.internetProcesses { internetProcesses[name, default: Bytes()].add(bytes) }
+        for (name, bytes) in other.localProcesses { localProcesses[name, default: Bytes()].add(bytes) }
     }
 }
 extension DayRecord {
@@ -392,10 +397,10 @@ enum ConnectionTraffic {
             let name = names[pid] ?? c.processName
             if c.scope == .internet {
                 result.internet.add(bytes)
-                var b = result.internetProcesses[name] ?? Bytes(); b.add(bytes); result.internetProcesses[name] = b
+                result.internetProcesses[name, default: Bytes()].add(bytes)
             } else {
                 result.local.add(bytes)
-                var b = result.localProcesses[name] ?? Bytes(); b.add(bytes); result.localProcesses[name] = b
+                result.localProcesses[name, default: Bytes()].add(bytes)
             }
         }
         return result
@@ -439,4 +444,44 @@ struct LocalSubnet {
         }
         return result
     }
+}
+
+struct MenuTracking {
+    private var depth = 0
+    var canDismiss: Bool { depth == 0 }
+    mutating func begin() { depth += 1 }
+    mutating func end() { depth = max(0, depth - 1) }
+}
+
+func csvField(_ text: String) -> String {
+    let prefix = text.utf8.first.map { "=+-@\t\r\n".utf8.contains($0) } == true ? "'" : ""
+    return "\"" + prefix + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+}
+
+func processIdentity(_ path: String, groupClaude: Bool = false) -> (name: String, path: String) {
+    if let suffix = path.range(of: ".app/") {
+        let app = String(path[..<suffix.lowerBound]) + ".app"
+        return (URL(fileURLWithPath: app, isDirectory: true).deletingPathExtension().lastPathComponent, app)
+    }
+    if groupClaude && (path.contains("/claude/") || path.contains("/claude-code/")) { return ("Claude Code", path) }
+    return (URL(fileURLWithPath: path, isDirectory: false).lastPathComponent, path)
+}
+
+// Drain stdout while the child runs. None of the samplers consume stderr.
+func commandOutput(_ path: String, _ arguments: [String], locale: String? = nil) throws -> (data: Data, success: Bool) {
+    let process = Process(), pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    if let locale { process.environment = ProcessInfo.processInfo.environment.merging(["LC_ALL": locale]) { _, new in new } }
+    try process.run()
+    let timeout = DispatchWorkItem {
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: timeout)
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    timeout.cancel()
+    return (data, process.terminationStatus == 0)
 }

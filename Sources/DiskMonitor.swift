@@ -15,25 +15,20 @@ enum DiskSampler {
         }
         guard count > 0, count < pids.count else { return DiskSnapshot(date: Date(), counters: [:], valid: false) }
         var counters: [String: DiskProcessCounter] = [:], denied = 0
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         for pid in pids.prefix(Int(count)) where pid > 0 {
             var info = rusage_info_v2()
             let rc = withUnsafeMutablePointer(to: &info) { pointer in
                 pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
             }
             guard rc == 0 else { if errno == EPERM || errno == EACCES { denied += 1 }; continue }
-            var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
             let length = buffer.withUnsafeMutableBytes { proc_pidpath(pid, $0.baseAddress, UInt32($0.count)) }
             var path = length > 0 ? String(cString: buffer) : ""
             if path.isEmpty {
-                buffer = [CChar](repeating: 0, count: 256)
-                let n = buffer.withUnsafeMutableBytes { proc_name(pid, $0.baseAddress, UInt32($0.count)) }
+                let n = buffer.withUnsafeMutableBytes { proc_name(pid, $0.baseAddress, 256) }
                 guard n > 0 else { continue }; path = String(cString: buffer)
             }
-            var group = path, name = URL(fileURLWithPath: path).lastPathComponent
-            if let suffix = path.range(of: ".app/") {
-                group = String(path[..<suffix.lowerBound])+".app"
-                name = URL(fileURLWithPath: group).deletingPathExtension().lastPathComponent
-            }
+            let (name, group) = processIdentity(path)
             let key = "\(pid):\(info.ri_proc_start_abstime)"
             counters[key] = DiskProcessCounter(identity: key, group: group, usage: DiskProcessUsage(name: name, path: group,
                 bytes: DiskBytes(read: info.ri_diskio_bytesread, written: info.ri_diskio_byteswritten)))
@@ -49,18 +44,8 @@ enum DiskHardware {
     }
     // diskutil only runs on health refresh, never on each I/O sample.
     private static func plist(_ arguments: [String]) throws -> [String: Any] {
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        process.arguments = arguments; process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
-        var data = Data()
-        let group = DispatchGroup(); group.enter()
-        do { try process.run() } catch { group.leave(); throw error }
-        DispatchQueue.global(qos: .utility).async { data = pipe.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-        let limit = Date().addingTimeInterval(8)
-        while process.isRunning && Date() < limit { Thread.sleep(forTimeInterval: 0.025) }
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-        process.waitUntilExit(); group.wait()
-        guard process.terminationStatus == 0,
+        let (data, success) = try commandOutput("/usr/sbin/diskutil", arguments)
+        guard success,
               let result = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
             throw Failure(message: tr("Could not read disk information. Check the connection and try again.", "无法读取磁盘信息，请检查连接后重试。"))
         }
@@ -256,15 +241,11 @@ final class DiskMonitor: ObservableObject {
     func export() {
         let panel = NSSavePanel(); panel.nameFieldStringValue = tr("FlowCat-disk-", "流量喵-磁盘读写-") + "\(DateKeys.day(Date())).csv"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        func field(_ text: String) -> String {
-            let guarded = ["=","+","-","@","\t","\r","\n"].contains(String(text.prefix(1))) ? "'"+text : text
-            return "\""+guarded.replacingOccurrences(of: "\"", with: "\"\"")+"\""
-        }
         var csv = tr("Date,Process or app,Path,Bytes read,Bytes written,Covered seconds\n", "日期,进程或应用,路径,读取字节,写入字节,覆盖秒数\n")
         for key in keys.sorted() { if let day = ledger.days[key] {
             csv += "\(key),\(tr("All sampled processes", "已采集进程合计")),,\(day.bytes.read),\(day.bytes.written),\(Int(day.seconds))\n"
             for value in day.processes.values.sorted(by: { $0.path < $1.path }) {
-                csv += "\(key),\(field(value.name)),\(field(value.path)),\(value.bytes.read),\(value.bytes.written),\n"
+                csv += "\(key),\(csvField(value.name)),\(csvField(value.path)),\(value.bytes.read),\(value.bytes.written),\n"
             }
         } }
         do { try ("\u{FEFF}"+csv).write(to: url, atomically: true, encoding: .utf8) }

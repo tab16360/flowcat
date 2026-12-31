@@ -3,9 +3,8 @@ import Foundation
 struct DiskBytes: Codable, Equatable {
     var read: UInt64 = 0
     var written: UInt64 = 0
-    var total: UInt64 { Self.plus(read, written) }
-    static func plus(_ a: UInt64, _ b: UInt64) -> UInt64 { let (v, overflow) = a.addingReportingOverflow(b); return overflow ? .max : v }
-    mutating func add(_ b: DiskBytes) { read = Self.plus(read, b.read); written = Self.plus(written, b.written) }
+    var total: UInt64 { saturatingAdd(read, written) }
+    mutating func add(_ b: DiskBytes) { read = saturatingAdd(read, b.read); written = saturatingAdd(written, b.written) }
     func delta(_ old: DiskBytes) -> DiskBytes { .init(read: read >= old.read ? read-old.read : 0, written: written >= old.written ? written-old.written : 0) }
 }
 struct DiskProcessUsage: Codable, Equatable {
@@ -91,12 +90,7 @@ struct DiskLedger: Codable {
     var version = DiskLedger.currentVersion
     var firstStarted: Date = Date()
     var days: [String: DiskDay] = [:]
-    static func archiveURL(for file: URL) -> URL {
-        let directory = file.deletingLastPathComponent()
-        let stem = file.deletingPathExtension().lastPathComponent
-        let ext = file.pathExtension
-        return directory.appendingPathComponent(ext.isEmpty ? "\(stem)-archive" : "\(stem)-archive.\(ext)")
-    }
+    static func archiveURL(for file: URL) -> URL { Ledger.archiveURL(for: file) }
     static func merged(archive: DiskLedger?, active: DiskLedger?) -> DiskLedger {
         guard archive != nil || active != nil else { return DiskLedger() }
         var combined = DiskLedger(version: currentVersion,
@@ -123,11 +117,11 @@ struct DiskLedger: Codable {
         guard duration > 0, duration < 45 else { return [] }
         var cursor = start, remaining = processes.mapValues(\.bytes), touched: Set<String> = []
         while cursor < end {
-            guard let boundary = calendar.dateInterval(of: .hour, for: cursor)?.end, boundary > cursor else { return touched }
-            let next = min(end, boundary), seconds = next.timeIntervalSince(cursor)
+            guard let hour = calendar.dateInterval(of: .hour, for: cursor), hour.end > cursor else { return touched }
+            let next = min(end, hour.end), seconds = next.timeIntervalSince(cursor)
             let dayKey = DateKeys.day(cursor, calendar: calendar)
             // An absolute hour key keeps the two repeated local hours at the DST fall-back separate.
-            let hourKey = String(Int((calendar.dateInterval(of: .hour, for: cursor)?.start ?? cursor).timeIntervalSince1970))
+            let hourKey = String(Int(hour.start.timeIntervalSince1970))
             var day = days[dayKey] ?? DiskDay(), bucket = day.hours[hourKey] ?? DiskBucket()
             day.seconds += seconds; bucket.seconds += seconds
             for (id, process) in processes {

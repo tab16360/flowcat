@@ -1,5 +1,17 @@
 # 更新记录
 
+## 1.7.3
+
+- Network sampling updates large process tables in place. The panel computes totals and sorts apps once per refresh.
+- Fixed missing process details in single-day Wi-Fi lookups and kept network counters from overflowing.
+- Hourly charts now follow the local day, including 23-hour and 25-hour days when daylight saving time changes.
+
+## 1.7.3（中文）
+
+- 网络采样时直接更新进程表，减少大账本的复制开销。面板每次刷新只需汇总一次、排序一次。
+- 修复按 Wi-Fi 查询单日记录时进程明细缺失的问题，避免网络计数溢出导致应用退出。
+- 小时趋势图按当地实际时间展示，夏令时切换日也能正确显示 23 或 25 个小时。
+
 ## 1.7.2
 
 Cut FlowCat's own disk writes by over 99%: completed past days are now archived once into `ledger-archive.json` and `disk-ledger-archive.json`, while periodic saves rewrite only today's active data every 5 minutes (plus on pause, sleep, shutdown and quit) instead of rewriting all history every minute. Disk history omits duplicate per-process path strings (~30% smaller JSON), network path tracking records only processes with actual traffic, and the bounded 64px app-icon cache stays in memory across panel opens so reopening the popover no longer re-reads app bundles from disk. Existing v1/v6 history migrates automatically without data loss.

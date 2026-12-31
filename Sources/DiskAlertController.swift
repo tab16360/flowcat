@@ -57,7 +57,7 @@ final class DiskAlertController: NSObject, ObservableObject, UNUserNotificationC
             content.title = alert.name + " · " + alert.kind.title
             content.body = summary(alert)
             content.userInfo = ["path": alert.path]
-            UNUserNotificationCenter.current().getNotificationSettings { settings in
+            UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
                 guard settings.authorizationStatus == .authorized else { return }
                 UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)) { [weak self] error in
                     DispatchQueue.main.async { self?.deliveryError = error.map { tr("Notification failed; the alert is kept in the window: ", "系统通知发送失败，提醒已保留在面板：") + $0.localizedDescription } ?? "" }

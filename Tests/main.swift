@@ -302,4 +302,7 @@ expect(netHot.processPaths == ["Browser": "/Applications/Browser.app"], "hot net
 let netMerged = Ledger.merged(archive: netArchive, active: netHot)
 expect(netMerged.sum(keys: ["2026-10-09", "2026-10-10"]).physical.total == 3800 && netMerged.sum(keys: ["2026-10-09"], networkName: "RMB").physical.total == 1000 && netMerged.sum(keys: ["2026-10-10"], networkName: "Phone1").physical.total == 2000, "merged network archive and hot ledger preserve all-network and per-SSID totals")
 expect(netMerged.processPaths.count == 3 && netMerged.processPaths["UU"] == "/Applications/UU.app" && netMerged.processPaths["Browser"] == "/Applications/Browser.app", "merged network archive and hot ledger preserve full process path mapping")
+try checkProperties()
+try checkRegressionProperties()
+try checkStateProperties()
 print("All core and disk checks passed.")

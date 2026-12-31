@@ -127,6 +127,13 @@ struct InfoButton: View {
     }
 }
 
+func searchToggle(visible: Binding<Bool>, text: Binding<String>, palette: Palette) -> some View {
+    Button { visible.wrappedValue.toggle(); if !visible.wrappedValue { text.wrappedValue = "" } } label: {
+        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(visible.wrappedValue ? palette.accent : palette.secondary)
+            .frame(width: 18, height: 18).contentShape(Rectangle())
+    }.buttonStyle(.plain).help(tr("Search processes (⌘F)", "搜索进程（⌘F）")).accessibilityLabel(tr("Search processes", "搜索进程"))
+}
+
 struct PanelSearchField: View {
     @Binding var text: String
     var prompt: String
@@ -180,6 +187,7 @@ struct RankRow<Icon: View, Detail: View>: View {
     @ViewBuilder var detail: () -> Detail
     @ViewState private var hovering = false
     @Environment(\.colorScheme) private var scheme
+    func activateRow() { if expanded != nil { toggle() } }
     var body: some View {
         let palette = Palette(dark: scheme == .dark)
         VStack(alignment: .leading, spacing: 6) {
@@ -223,7 +231,7 @@ struct RankRow<Icon: View, Detail: View>: View {
         }.padding(.vertical, 7).padding(.horizontal, 6)
             .background(hovering ? palette.surface : Color.clear).clipShape(RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
-            .onTapGesture { if expanded != nil { toggle() } }
+            .onTapGesture(perform: activateRow)
             .onHover { hovering = $0 }
             .contextMenu {
                 ForEach(actions.indices, id: \.self) { index in
@@ -231,7 +239,7 @@ struct RankRow<Icon: View, Detail: View>: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityAction(named: expanded == true ? tr("Collapse details", "收起详情") : tr("Expand details", "展开详情")) { if expanded != nil { toggle() } }
+            .accessibilityAction(named: expanded == true ? tr("Collapse details", "收起详情") : tr("Expand details", "展开详情"), activateRow)
     }
 }
 

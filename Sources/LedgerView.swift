@@ -37,18 +37,10 @@ struct LedgerView: View {
     @ViewState private var loginError = ""
     private var palette: Palette { Palette(dark: scheme == .dark) }
     private var compact: Bool { panelSize.height < 540 }
-    private var record: DayRecord { monitor.selected }
-    private var total: Bytes? { monitor.includeLAN ? record.physical : record.withoutLAN?.bytes }
-    private var totalSeconds: Double { monitor.includeLAN ? record.monitoredSeconds : record.withoutLAN?.seconds ?? 0 }
     private var periodName: String { [0: tr("Today", "今日"), 1: tr("Yesterday", "昨日"), 2: tr("This month", "本月"), 3: tr("Last 7 days", "近 7 天")][monitor.period] ?? tr("Today", "今日") }
     private var networkName: String { monitor.selectedNetwork == "__all__" ? tr("All networks", "全部网络") : monitor.selectedNetwork }
     private var networkFilter: String? { monitor.selectedNetwork == "__all__" ? nil : monitor.selectedNetwork }
     private func metric(_ b: Bytes) -> UInt64 { order == 1 ? b.received : order == 2 ? b.sent : b.total }
-    private var rows: [(String, Bytes)] {
-        ProcessTraffic.rows(record.processes, relay: showRelays).filter { search.isEmpty || $0.0.localizedCaseInsensitiveContains(search) }.sorted {
-            metric($0.1) == metric($1.1) ? $0.0 < $1.0 : metric($0.1) > metric($1.1)
-        }
-    }
     private var hasError: Bool { monitor.statusIsError }
     private var tab: Int { !monitor.diskTab ? 0 : monitor.disk.healthView ? 2 : 1 }
 
@@ -69,10 +61,11 @@ struct LedgerView: View {
                 DiskView(disk: monitor.disk, monitor: monitor, panelSize: panelSize)
             } else {
                 VStack(spacing: compact ? 8 : 10) {
+                    let record = monitor.selected
                     filters
-                    summary
+                    summary(record)
                     if hasError { errorBanner }
-                    processSection
+                    processSection(record)
                     footer
                 }.frame(minHeight: 0, maxHeight: .infinity)
             }
@@ -184,8 +177,10 @@ struct LedgerView: View {
         }
         return entries
     }
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: compact ? 7 : 10) {
+    private func summary(_ record: DayRecord) -> some View {
+        let total = monitor.includeLAN ? record.physical : record.withoutLAN?.bytes
+        let totalSeconds = monitor.includeLAN ? record.monitoredSeconds : record.withoutLAN?.seconds ?? 0
+        return VStack(alignment: .leading, spacing: compact ? 7 : 10) {
             HStack(spacing: 6) {
                 Text(tr("\(periodName) total", "\(periodName)累计")).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary)
                 if !monitor.includeLAN {
@@ -231,8 +226,7 @@ struct LedgerView: View {
             let date = monitor.period == 0 ? now : calendar.date(byAdding: .day, value: -1, to: now)!
             let day = monitor.ledger.day(DateKeys.day(date), networkName: networkFilter)
             let hours = monitor.includeLAN ? day.hours ?? [:] : day.hoursWithoutLAN ?? [:]
-            let start = calendar.startOfDay(for: date)
-            return (0..<24).compactMap { calendar.date(byAdding: .hour, value: $0, to: start) }.map { hour in
+            return DateKeys.hours(on: date, calendar: calendar).map { hour in
                 TrendPoint(label: hourLabel(hour), value: hours[String(Int(hour.timeIntervalSince1970))].map(\.total))
             }
         }
@@ -261,8 +255,11 @@ struct LedgerView: View {
             Label("\(volume(UInt64(max(0, monitor.upload))))/s", systemImage: "arrow.up")
         }.font(.system(size: 11, weight: .medium)).monospacedDigit()
     }
-    private var processSection: some View {
-        VStack(spacing: 8) {
+    private func processSection(_ record: DayRecord) -> some View {
+        let rows = ProcessTraffic.rows(record.processes, relay: showRelays).filter { search.isEmpty || $0.0.localizedCaseInsensitiveContains(search) }.sorted {
+            metric($0.1) == metric($1.1) ? $0.0 < $1.0 : metric($0.1) > metric($1.1)
+        }
+        return VStack(spacing: 8) {
             HStack(spacing: 6) {
                 Text(showRelays ? tr("Proxies", "代理排行") : tr("Apps", "应用排行")).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
                 Text("\(rows.count)").font(.system(size: 11)).foregroundStyle(palette.secondary).monospacedDigit()
@@ -272,7 +269,7 @@ struct LedgerView: View {
                     help: tr("About this ranking", "排行口径"))
                 Spacer(minLength: 4)
                 PanelSegments(selection: $showRelays, options: [(false, tr("Apps", "应用")), (true, tr("Proxies", "代理"))], label: tr("Ranking type", "排行类型"), horizontalPadding: 8)
-                if compact { searchToggle }
+                if compact { searchToggle(visible: $searchVisible, text: $search, palette: palette) }
                 PanelSortMenu(selection: $order, options: [tr("Total", "总流量"), tr("Download", "下载量"), tr("Upload", "上传量")], label: tr("Sort by", "排序方式"))
             }
             if !compact || searchVisible || !search.isEmpty {
@@ -290,23 +287,17 @@ struct LedgerView: View {
         }.frame(minHeight: 0, maxHeight: .infinity).layoutPriority(-1)
             .onChange(of: monitor.searchFocusRequest) { _ in searchVisible = true }
     }
-    private var searchToggle: some View {
-        Button { searchVisible.toggle(); if !searchVisible { search = "" } } label: {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(searchVisible ? palette.accent : palette.secondary)
-                .frame(width: 18, height: 18).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(tr("Search processes (⌘F)", "搜索进程（⌘F）")).accessibilityLabel(tr("Search processes", "搜索进程"))
-    }
     private func processRow(name: String, bytes: Bytes, top: Double) -> some View {
         let path = monitor.path(for: name)
         return RankRow(name: name, value: volume(metric(bytes)), fraction: Double(metric(bytes)) / top,
                 subtitle: "↓\(volume(bytes.received))  ↑\(volume(bytes.sent))",
-                badge: isRelay(name) ? tr("Relay", "转发") : nil, badgeHelp: tr("May include traffic relayed for other apps through a proxy or VPN; don't add it to those apps", "可能包含其他程序经代理或 VPN 转发的流量，不应与原程序相加"),
+                badge: ProcessTraffic.isRelay(name) ? tr("Relay", "转发") : nil, badgeHelp: tr("May include traffic relayed for other apps through a proxy or VPN; don't add it to those apps", "可能包含其他程序经代理或 VPN 转发的流量，不应与原程序相加"),
                 actions: [PanelMenuEntry(title: tr("Show in Finder", "打开位置"), enabled: path != nil) { if let path { ProcessLocation.reveal(path.path) } }]) {
             processIcon(name).onAppear { monitor.loadIcon(name) }
         } detail: { EmptyView() }
     }
     @ViewBuilder private func processIcon(_ name: String) -> some View {
-        if isRelay(name) {
+        if ProcessTraffic.isRelay(name) {
             FallbackIcon(name: name, symbol: "point.3.connected.trianglepath.dotted")
         } else if ["ssh", "node", "java", "python", "codex", "claude"].contains(where: { name.lowercased().hasPrefix($0) }) {
             FallbackIcon(name: name, symbol: "terminal")
@@ -348,9 +339,6 @@ struct LedgerView: View {
                 Text(loginError).font(.system(size: 11)).foregroundStyle(palette.warning)
             }
         }
-    }
-    private func isRelay(_ name: String) -> Bool {
-        ProcessTraffic.isRelay(name)
     }
     private func setLogin(_ enabled: Bool) {
         do {
